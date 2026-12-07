@@ -42,7 +42,7 @@ gl_value_t *gl_ast_to_value(gl_ast_node_t *node) {
             cur = cur->value.cons.cdr;
         }
 
-        gl_ast_node_t **cars = malloc(count * sizeof(*cars));
+        gl_ast_node_t **cars = malloc(count * sizeof(gl_ast_node_t *));
         if (cars == NULL) {
             return NULL;
         }

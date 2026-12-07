@@ -78,17 +78,6 @@ gl_bignum_t *gl_bignum_copy(const gl_bignum_t *num) {
     return res;
 }
 
-static void __gl_bignum_shift_add(gl_bignum_t *num, uint32_t add, uint32_t mul) {
-    uint64_t carry = add;
-
-    for (size_t i = 0; i < num->size; ++i) {
-        uint64_t cur = (uint64_t)num->limbs[i] * mul + carry;
-        num->limbs[i] = (uint32_t)(cur % GL_BIGNUM_BASE);
-        carry = cur / GL_BIGNUM_BASE;
-    }
-    assert(carry == 0);
-}
-
 gl_bignum_t *gl_bignum_from_string(const char *digits) {
     if (digits == NULL || *digits == '\0') {
         return NULL;
@@ -111,26 +100,21 @@ gl_bignum_t *gl_bignum_from_string(const char *digits) {
         }
     }
 
-    size_t chunk = len % GL_BIGNUM_LIMB_DIGITS;
-    if (chunk == 0) {
-        chunk = GL_BIGNUM_LIMB_DIGITS;
-    }
     size_t limbs = (len + GL_BIGNUM_LIMB_DIGITS - 1) / GL_BIGNUM_LIMB_DIGITS;
     gl_bignum_t *res = __gl_bignum_alloc(limbs);
 
-    size_t offset = 0;
-    while (offset < len) {
+    // The decimal text maps directly onto base-10^9 limbs: fill them from the
+    // least significant end so parsing stays linear in the number of digits.
+    size_t end = len;
+    size_t limb = 0;
+    while (end > 0) {
+        size_t start = end > GL_BIGNUM_LIMB_DIGITS ? end - GL_BIGNUM_LIMB_DIGITS : 0;
         uint32_t value = 0;
-        for (size_t i = 0; i < chunk; ++i) {
-            value = value * 10 + (uint32_t)(digits[pos + offset + i] - '0');
+        for (size_t i = start; i < end; ++i) {
+            value = value * 10 + (uint32_t)(digits[pos + i] - '0');
         }
-        uint32_t mul = 1;
-        for (size_t i = 0; i < chunk; ++i) {
-            mul *= 10;
-        }
-        __gl_bignum_shift_add(res, value, mul);
-        offset += chunk;
-        chunk = GL_BIGNUM_LIMB_DIGITS;
+        res->limbs[limb++] = value;
+        end = start;
     }
 
     res->sign = sign;
