@@ -50,7 +50,7 @@
   (let ((acc "")
         (cur list)
         (started nil))
-    (while (not (nil? cur))
+    (while cur
       (if started
           (set acc (string-append acc separator (to-string (car cur))))
           (set acc (to-string (car cur))))
@@ -82,11 +82,17 @@
   "Returns STRING repeated COUNT times; a count of zero or less gives an empty string."
   (assert (string? string) "STRING must be string")
   (assert (int? count) "COUNT must be integer")
+  ;; Doubling: appending one copy per iteration reallocates the whole result
+  ;; every time, which is quadratic in COUNT.
   (let ((acc "")
-        (i 0))
-    (while (< i count)
-      (set acc (string-append acc string))
-      (set i (+ i 1)))
+        (block string)
+        (remaining count))
+    (while (> remaining 0)
+      (if (= (% remaining 2) 1)
+          (set acc (string-append acc block)))
+      (set remaining (/ remaining 2))
+      (if (> remaining 0)
+          (set block (string-append block block))))
     acc))
 
 (defun string-replace (string from to)
@@ -98,7 +104,7 @@
   (let* ((acc "")
          (rest string)
          (at (string-index rest from)))
-    (while (not (nil? at))
+    (while at
       (set acc (string-append acc (substring rest 0 at) to))
       (set rest (substring rest (+ at (len from))))
       (set at (string-index rest from)))
@@ -137,7 +143,7 @@
          (rest-template template)
          (remaining args)
          (at (string-index rest-template "{}")))
-    (while (not (nil? at))
+    (while at
       (assert (not (nil? remaining)) "Not enough arguments for format")
       (set acc (string-append acc (substring rest-template 0 at) (to-string (car remaining))))
       (set rest-template (substring rest-template (+ at 2)))
@@ -174,7 +180,7 @@
       nil
       (let ((parts (string-split (string-replace text "\r\n" "\n") "\n"))
             (rev nil))
-        (while (not (nil? parts))
+        (while parts
           (set rev (cons (car parts) rev))
           (set parts (cdr parts)))
         (if (and (not (nil? (cdr rev))) (= (car rev) ""))

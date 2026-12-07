@@ -665,6 +665,7 @@ GL_BUILTIN(gt) {
         if (gl_value_compare(first, second) <= 0) {
             return gl_value_make_bool(0);
         }
+        first = second;
     }
     return gl_value_make_bool(1);
 }
@@ -683,6 +684,7 @@ GL_BUILTIN(lt) {
         if (gl_value_compare(first, second) >= 0) {
             return gl_value_make_bool(0);
         }
+        first = second;
     }
     return gl_value_make_bool(1);
 }
@@ -701,6 +703,7 @@ GL_BUILTIN(ge) {
         if (gl_value_compare(first, second) < 0) {
             return gl_value_make_bool(0);
         }
+        first = second;
     }
     return gl_value_make_bool(1);
 }
@@ -719,6 +722,7 @@ GL_BUILTIN(le) {
         if (gl_value_compare(first, second) > 0) {
             return gl_value_make_bool(0);
         }
+        first = second;
     }
     return gl_value_make_bool(1);
 }
