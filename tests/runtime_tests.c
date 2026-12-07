@@ -278,6 +278,44 @@ void test_audit_fixes(void) {
          "asinh is odd for negative arguments");
 }
 
+void test_parallel_let(void) {
+    eval_str("(defvar outer-z 5)");
+
+    // Initializers run in the enclosing scope, so the closure sees the outer
+    // binding, not the one the same let is about to create.
+    TEST(gl_value_get_int(eval_str("(let ((outer-z 1) (f (lambda () outer-z))) (f))")) == 5,
+         "let initializers see the enclosing scope");
+
+    TEST(eval_str("(let ((pl-a 1) (pl-b (+ pl-a 1))) pl-b)") == NULL,
+         "let bindings are not visible to each other");
+    TEST(gl_value_get_int(eval_str("(let* ((pl-a 1) (pl-b (+ pl-a 1))) pl-b)")) == 2,
+         "let* still binds sequentially");
+
+    TEST(gl_value_get_int(
+             eval_str("(let ((shadowed 1)) (let ((shadowed 2) (other shadowed)) other))")) == 1,
+         "an inner let does not see its own bindings");
+
+    // A parameter shadows the constant t, so it is writable.
+    eval_str("(defun writable-t (t) (set t 1) t)");
+    TEST(gl_value_get_int(eval_str("(writable-t 5)")) == 1, "a parameter shadows a constant");
+    TEST(eval_str("(set-global t 4)") == NULL, "set-global still refuses a constant");
+}
+
+void test_long_double_math(void) {
+    // The libm calls are the long double ones. How far exp can go depends on
+    // the platform - on Apple Silicon long double is a double - so only the
+    // round trip is asserted, plus that a large argument yields a number
+    // instead of a crash.
+    TEST(gl_value_get_bool(eval_str("(approx= (log (exp 100)) 100)")) == 1,
+         "exp and log round-trip in long double");
+    TEST(eval_str("(number? (exp 1000))") != NULL, "exp of a large argument returns a number");
+    TEST(gl_value_get_bool(eval_str("(approx= (sqrt 2) 1.4142135623730951)")) == 1,
+         "sqrt keeps long double precision");
+    TEST(gl_value_get_bool(eval_str("(approx= (pow 2 10) 1024.0)")) == 1, "pow still works");
+    TEST(gl_value_get_bool(eval_str("(approx= (sin 0) 0.0)")) == 1, "sin still works");
+    TEST(gl_value_get_bool(eval_str("(approx= (floor -2.5) -3.0)")) == 1, "floor still works");
+}
+
 void test_singletons(void) {
     gl_value_t *nil1 = gl_value_make_nil();
     gl_value_t *nil2 = gl_value_make_nil();
@@ -2301,6 +2339,8 @@ int main(void) {
     test_list_hofs_large();
     test_gensym();
     test_recursion();
+    test_parallel_let();
+    test_long_double_math();
     test_audit_fixes();
     test_robustness();
     test_malformed_forms();

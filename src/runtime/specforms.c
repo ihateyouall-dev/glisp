@@ -938,11 +938,12 @@ GL_SPECIAL_FORM(let) {
 
     const char **names = count > 0 ? malloc(sizeof(char *) * count) : NULL;
 
-    gl_value_t *parent_env = gl_current_env();
-    gl_env_t *new_env = gl_make_env(parent_env);
-    gl_value_t *new_env_val = gl_value_make_env(new_env);
-
-    gl_call_stack_push_env(new_env_val, args, "let");
+    // Bindings are parallel: every value is evaluated in the enclosing scope
+    // before the new frame exists, and the frame is only pushed afterwards.
+    // The evaluated values are rooted until they are bound, because creating
+    // the frame may itself allocate.
+    size_t root_mark = gl_gc_root_mark();
+    gl_value_t **values = count > 0 ? malloc(sizeof(gl_value_t *) * count) : NULL;
 
     curr = bindings_node;
     for (size_t i = 0; i < count; ++i) {
@@ -951,8 +952,9 @@ GL_SPECIAL_FORM(let) {
         gl_ast_node_t *val_ast = NULL;
 
         if (!__gl_parse_binding(binding, &name, &val_ast)) {
-            gl_call_stack_pop_env();
             free(names);
+            free(values);
+            gl_gc_roots_release(root_mark);
             return NULL;
         }
 
@@ -960,39 +962,39 @@ GL_SPECIAL_FORM(let) {
             char buf[256];
             snprintf(buf, sizeof(buf), "Cannot bind constant '%s'", name);
             __emit_syntax_error(binding->location, buf);
-            gl_call_stack_pop_env();
             free(names);
+            free(values);
+            gl_gc_roots_release(root_mark);
             return NULL;
         }
 
         names[i] = name;
-        gl_value_t *val = NULL;
-        if (val_ast != NULL) {
-            val = gl_eval(val_ast);
-            if (!val) {
-                gl_call_stack_pop_env();
-                free(names);
-                return NULL;
-            }
-        } else {
-            val = gl_value_make_nil();
+        gl_value_t *val = val_ast != NULL ? gl_eval(val_ast) : gl_value_make_nil();
+        if (!val) {
+            free(names);
+            free(values);
+            gl_gc_roots_release(root_mark);
+            return NULL;
         }
-
-        char temp_key[32];
-        snprintf(temp_key, sizeof(temp_key), " %zu", i);
-        gl_env_set_var(new_env, temp_key, val);
+        values[i] = val;
+        gl_gc_push_root(val);
 
         curr = curr->value.cons.cdr;
     }
 
+    gl_value_t *parent_env = gl_current_env();
+    gl_env_t *new_env = gl_make_env(parent_env);
+    gl_value_t *new_env_val = gl_value_make_env(new_env);
+
+    gl_call_stack_push_env(new_env_val, args, "let");
+
     for (size_t i = 0; i < count; ++i) {
-        char temp_key[32];
-        snprintf(temp_key, sizeof(temp_key), " %zu", i);
-        gl_value_t *val = gl_env_get_var(new_env, temp_key);
-        gl_env_set_var(new_env, names[i], val);
+        gl_env_set_var(new_env, names[i], values[i]);
     }
 
     free(names);
+    free(values);
+    gl_gc_roots_release(root_mark);
 
     gl_ast_node_t *body = args->value.cons.cdr;
     gl_value_t *res = __gl_eval_body(body);
