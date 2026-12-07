@@ -21,6 +21,42 @@
 #include <stdlib.h>
 #include <string.h>
 
+// A value graph is normally a tree, but a mutable container can be made to
+// contain itself: (set v {}) (push v v) creates a cycle, and a naive recursive
+// walk would exhaust the C stack. Every walk below keeps the containers it is
+// currently descending through, and a depth cap bounds the stack for data that
+// is merely very deep.
+#define GL_MAX_VALUE_DEPTH 500
+
+// Comparison carries no path, only a counter, so its frames are small and it
+// can afford to descend further before falling back to identity.
+#define GL_MAX_COMPARE_DEPTH 5000
+
+// Shared by the printing and copying walks: the path of containers on the way
+// down, entered before their children and left after them.
+typedef struct {
+    gl_value_t *path[GL_MAX_VALUE_DEPTH];
+    size_t depth;
+} gl_walk_t;
+
+// Records VAL on the path. The caller checks the depth first, so the path never
+// overflows. Returns 0 when VAL is already on the path, meaning a cycle.
+static int __gl_walk_enter(gl_walk_t *walk, gl_value_t *val) {
+    for (size_t i = 0; i < walk->depth; ++i) {
+        if (walk->path[i] == val) {
+            return 0;
+        }
+    }
+    walk->path[walk->depth++] = val;
+    return 1;
+}
+
+static void __gl_walk_leave(gl_walk_t *walk) {
+    if (walk->depth > 0) {
+        walk->depth--;
+    }
+}
+
 gl_value_t *gl_nil = NULL;
 gl_value_t *gl_t = NULL;
 
@@ -350,7 +386,34 @@ void gl_function_arg_free(gl_function_arg_t **arg) {
 
 // Deep copy: compound values are duplicated recursively; files share a payload
 // and increment its reference count.
+//
+// Containers can be cyclic, so the copy remembers which originals it is already
+// copying and reuses the in-progress copy when one repeats. The result is then a
+// faithful copy of the graph instead of an endless recursion. The state lives in
+// the outermost frame, so the recursion itself stays cheap.
+typedef struct {
+    gl_value_t *originals[GL_MAX_VALUE_DEPTH];
+    gl_value_t *copies[GL_MAX_VALUE_DEPTH];
+    size_t depth;
+} gl_copy_state_t;
+
+static gl_value_t *__gl_value_copy(gl_value_t *val, gl_copy_state_t *state);
+
 gl_value_t *gl_value_copy(gl_value_t *val) {
+    gl_copy_state_t state = {0};
+    return __gl_value_copy(val, &state);
+}
+
+static gl_value_t *__gl_copy_lookup(gl_copy_state_t *state, gl_value_t *val) {
+    for (size_t i = 0; i < state->depth; ++i) {
+        if (state->originals[i] == val) {
+            return state->copies[i];
+        }
+    }
+    return NULL;
+}
+
+static gl_value_t *__gl_value_copy(gl_value_t *val, gl_copy_state_t *state) {
     if (!val || val == gl_nil || val->type == GL_VAL_NIL) {
         return gl_value_make_nil();
     }
@@ -365,6 +428,19 @@ gl_value_t *gl_value_copy(gl_value_t *val) {
     }
     if (val->type == GL_VAL_FLOAT) {
         return gl_value_make_float(*(long double *)val->val);
+    }
+
+    gl_value_t *seen = __gl_copy_lookup(state, val);
+    if (seen != NULL) {
+        return seen;
+    }
+
+    // Past the cap the walk shares the rest of the graph instead of overflowing
+    // the path. Only containers recurse, so leaves are never shared this way.
+    if (state->depth >= GL_MAX_VALUE_DEPTH &&
+        (val->type == GL_VAL_CONS || val->type == GL_VAL_ARRAY || val->type == GL_VAL_VECTOR ||
+         val->type == GL_VAL_HASHMAP)) {
+        return val;
     }
 
     gl_value_t *res = malloc(sizeof(gl_value_t));
@@ -382,11 +458,16 @@ gl_value_t *gl_value_copy(gl_value_t *val) {
         break;
     case GL_VAL_CONS: {
         // Copy the spine iteratively: long flat lists are common (argument
-        // lists, stdlib HOFs) and must not consume the C stack.
+        // lists, stdlib HOFs) and must not consume the C stack. Only the head
+        // is tracked, which is what a container cycle usually points back to.
+        state->originals[state->depth] = val;
+        state->copies[state->depth] = res;
+        state->depth++;
+
         gl_value_cons_t *src = val->val;
         gl_value_cons_t *dst = malloc(sizeof(gl_value_cons_t));
         res->val = dst;
-        dst->car = gl_value_copy(src->car);
+        dst->car = __gl_value_copy(src->car, state);
 
         gl_value_t *src_cur = src->cdr;
         while (src_cur != NULL && src_cur->type == GL_VAL_CONS) {
@@ -398,11 +479,12 @@ gl_value_t *gl_value_copy(gl_value_t *val) {
             dst->cdr = cell;
             src = src_cur->val;
             dst = cell->val;
-            dst->car = gl_value_copy(src->car);
+            dst->car = __gl_value_copy(src->car, state);
             src_cur = src->cdr;
         }
 
-        dst->cdr = gl_value_copy(src_cur);
+        dst->cdr = __gl_value_copy(src_cur, state);
+        state->depth--;
         break;
     }
     case GL_VAL_STRING:
@@ -443,20 +525,30 @@ gl_value_t *gl_value_copy(gl_value_t *val) {
         gl_value_array_t *orig = val->val;
         gl_value_array_t *arr = malloc(sizeof(gl_value_array_t));
         gl_value_array_init(arr, orig->size, NULL);
-        for (size_t i = 0; i < orig->size; ++i) {
-            arr->data[i] = gl_value_copy(orig->data[i]);
-        }
         res->val = arr;
+
+        state->originals[state->depth] = val;
+        state->copies[state->depth] = res;
+        state->depth++;
+        for (size_t i = 0; i < orig->size; ++i) {
+            arr->data[i] = __gl_value_copy(orig->data[i], state);
+        }
+        state->depth--;
         break;
     }
     case GL_VAL_VECTOR: {
         gl_value_vector_t *orig = val->val;
         gl_value_vector_t *vec = malloc(sizeof(gl_value_vector_t));
         gl_value_vector_init(vec, NULL);
-        for (size_t i = 0; i < orig->size; ++i) {
-            gl_value_vector_push_back(vec, gl_value_copy(*gl_value_vector_at(orig, i)));
-        }
         res->val = vec;
+
+        state->originals[state->depth] = val;
+        state->copies[state->depth] = res;
+        state->depth++;
+        for (size_t i = 0; i < orig->size; ++i) {
+            gl_value_vector_push_back(vec, __gl_value_copy(*gl_value_vector_at(orig, i), state));
+        }
+        state->depth--;
         break;
     }
     case GL_VAL_FILE: {
@@ -471,14 +563,19 @@ gl_value_t *gl_value_copy(gl_value_t *val) {
         gl_value_hashmap_t *orig = val->val;
         gl_value_hashmap_t *map = malloc(sizeof(gl_value_hashmap_t));
         gl_value_hashmap_init(map, NULL, gl_value_copy);
+        res->val = map;
+
+        state->originals[state->depth] = val;
+        state->copies[state->depth] = res;
+        state->depth++;
         for (size_t i = 0; i < orig->buckets_count; ++i) {
             gl_value_hashmapBucket_t *bucket = &orig->buckets[i];
             for (size_t j = 0; j < bucket->size; ++j) {
                 gl_value_hashmapEntry_t *entry = gl_value_hashmapBucket_at(bucket, j);
-                gl_value_hashmap_insert(map, entry->key, gl_value_copy(entry->value));
+                gl_value_hashmap_insert(map, entry->key, __gl_value_copy(entry->value, state));
             }
         }
-        res->val = map;
+        state->depth--;
         break;
     }
     }
@@ -714,7 +811,14 @@ static void __gl_fprint_float(FILE *file, long double num) {
     fputs(buf, file);
 }
 
+static void __gl_fprint(FILE *file, gl_value_t *val, gl_walk_t *walk);
+
 void gl_value_fprint(FILE *file, gl_value_t *val) {
+    gl_walk_t walk = {0};
+    __gl_fprint(file, val, &walk);
+}
+
+static void __gl_fprint(FILE *file, gl_value_t *val, gl_walk_t *walk) {
     if (!val) {
         return;
     }
@@ -753,6 +857,14 @@ void gl_value_fprint(FILE *file, gl_value_t *val) {
         break;
     }
     case GL_VAL_CONS: {
+        if (walk->depth >= GL_MAX_VALUE_DEPTH) {
+            fprintf(file, "...");
+            break;
+        }
+        if (!__gl_walk_enter(walk, val)) {
+            fprintf(file, "#<cycle>");
+            break;
+        }
         fprintf(file, "(");
         gl_value_t *cur = val;
         int first = 1;
@@ -762,42 +874,61 @@ void gl_value_fprint(FILE *file, gl_value_t *val) {
             }
             first = 0;
             gl_value_cons_t *cons = cur->val;
-            gl_value_fprint(file, cons->car);
+            __gl_fprint(file, cons->car, walk);
             cur = cons->cdr;
         }
         if (cur && cur->type != GL_VAL_NIL) {
             fprintf(file, " . ");
-            gl_value_fprint(file, cur);
+            __gl_fprint(file, cur, walk);
         }
         fprintf(file, ")");
+        __gl_walk_leave(walk);
         break;
     }
     case GL_VAL_ARRAY: {
+        if (walk->depth >= GL_MAX_VALUE_DEPTH) {
+            fprintf(file, "...");
+            break;
+        }
+        if (!__gl_walk_enter(walk, val)) {
+            fprintf(file, "#<cycle>");
+            break;
+        }
         fprintf(file, "[");
         gl_value_array_t *arr = val->val;
         if (arr && arr->size > 0) {
             for (size_t i = 0; i < arr->size; ++i) {
-                gl_value_fprint(file, arr->data[i]);
+                __gl_fprint(file, arr->data[i], walk);
                 if (i + 1 < arr->size) {
                     fprintf(file, " ");
                 }
             }
         }
         fprintf(file, "]");
+        __gl_walk_leave(walk);
         break;
     }
     case GL_VAL_VECTOR: {
+        if (walk->depth >= GL_MAX_VALUE_DEPTH) {
+            fprintf(file, "...");
+            break;
+        }
+        if (!__gl_walk_enter(walk, val)) {
+            fprintf(file, "#<cycle>");
+            break;
+        }
         fprintf(file, "{");
         gl_value_vector_t *vec = val->val;
         if (vec && vec->size > 0) {
             for (size_t i = 0; i < vec->size; ++i) {
-                gl_value_fprint(file, *gl_value_vector_at(vec, i));
+                __gl_fprint(file, *gl_value_vector_at(vec, i), walk);
                 if (i + 1 < vec->size) {
                     fprintf(file, " ");
                 }
             }
         }
         fprintf(file, "}");
+        __gl_walk_leave(walk);
         break;
     }
     case GL_VAL_HASHMAP: {
@@ -1007,7 +1138,17 @@ static int __gl_value_compare_numbers(gl_value_t *lhs, gl_value_t *rhs) {
 
 // Structural equality: numbers by value (mixed int/float allowed), symbols and
 // strings by content, collections element-wise; hash maps only by identity.
-int gl_value_compare(gl_value_t *lhs, gl_value_t *rhs) {
+// Containers can be cyclic, so the comparison carries a depth. Past the cap it
+// falls back to identity, which terminates a cycle: a value is always equal to
+// itself, and two distinct cyclic values are treated as different rather than
+// compared forever.
+static int __gl_value_compare(gl_value_t *lhs, gl_value_t *rhs, size_t depth) {
+    if (lhs == rhs) {
+        return 0;
+    }
+    if (depth >= GL_MAX_COMPARE_DEPTH) {
+        return -1;
+    }
     if (__gl_value_is_number(lhs)) {
         if (__gl_value_is_number(rhs)) {
             return __gl_value_compare_numbers(lhs, rhs);
@@ -1060,7 +1201,7 @@ int gl_value_compare(gl_value_t *lhs, gl_value_t *rhs) {
                 return (a->size > b->size) ? 1 : -1;
             }
             for (size_t i = 0; i < a->size; ++i) {
-                int cmp = gl_value_compare(a->data[i], b->data[i]);
+                int cmp = __gl_value_compare(a->data[i], b->data[i], depth + 1);
                 if (cmp != 0)
                     return cmp;
             }
@@ -1078,7 +1219,8 @@ int gl_value_compare(gl_value_t *lhs, gl_value_t *rhs) {
                 return (a->size > b->size) ? 1 : -1;
             }
             for (size_t i = 0; i < a->size; ++i) {
-                int cmp = gl_value_compare(*gl_value_vector_at(a, i), *gl_value_vector_at(b, i));
+                int cmp = __gl_value_compare(*gl_value_vector_at(a, i), *gl_value_vector_at(b, i),
+                                             depth + 1);
                 if (cmp != 0)
                     return cmp;
             }
@@ -1099,14 +1241,14 @@ int gl_value_compare(gl_value_t *lhs, gl_value_t *rhs) {
             while (cur_l && cur_l->type == GL_VAL_CONS && cur_r && cur_r->type == GL_VAL_CONS) {
                 gl_value_cons_t *cons_l = cur_l->val;
                 gl_value_cons_t *cons_r = cur_r->val;
-                int cmp = gl_value_compare(cons_l->car, cons_r->car);
+                int cmp = __gl_value_compare(cons_l->car, cons_r->car, depth + 1);
                 if (cmp != 0) {
                     return cmp;
                 }
                 cur_l = cons_l->cdr;
                 cur_r = cons_r->cdr;
             }
-            return gl_value_compare(cur_l, cur_r);
+            return __gl_value_compare(cur_l, cur_r, depth);
         } else {
             return -1;
         }
@@ -1136,3 +1278,5 @@ int gl_value_compare(gl_value_t *lhs, gl_value_t *rhs) {
     }
     return -1;
 }
+
+int gl_value_compare(gl_value_t *lhs, gl_value_t *rhs) { return __gl_value_compare(lhs, rhs, 0); }
