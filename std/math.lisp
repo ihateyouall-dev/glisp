@@ -72,7 +72,15 @@
 (defun trunc (x)
   "Truncates X toward zero and returns a float."
   (assert (number? x) "X must be number")
-  (if (bignum? x) (float x) (float (int x))))
+  (cond
+    ((bignum? x) (float x))
+    ((float? x)
+     ;; Every float this large is already integral, and converting it to an
+     ;; integer would overflow. NaN and the infinities pass through unchanged.
+     (if (or (not (= x x)) (> x 9223372036854775807.0) (< x -9223372036854775808.0))
+         x
+         (float (int x))))
+    (else (float x))))
 
 (defun signum (x)
   "-1 if X < 0, 0 if X = 0, 1 if X > 0"
@@ -219,7 +227,11 @@
 
 (defun tanh (x)
   (assert (number? x) "X must be number")
-  (/ (sinh x) (cosh x)))
+  ;; sinh and cosh overflow to infinity for large X, and inf / inf is NaN,
+  ;; while the true result is 1 (or -1) to full precision.
+  (if (> (abs x) 40.0)
+      (copysign 1.0 x)
+      (/ (sinh x) (cosh x))))
 
 (defun coth (x)
   (assert (and (number? x) (not (= x 0))) "X must be non-zero number")

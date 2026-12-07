@@ -633,6 +633,13 @@ GL_BUILTIN(mod) {
     return gl_value_make_bignum(rem);
 }
 
+// The value comparison defines a total order so that sort is deterministic,
+// but IEEE arithmetic leaves NaN unordered: NaN is never equal to anything and
+// every ordered comparison with it is false.
+static int __gl_operand_is_nan(gl_value_t *val) {
+    return val->type == GL_VAL_FLOAT && isnan(gl_value_get_float(val));
+}
+
 GL_BUILTIN(eq) {
     if (ARGC == 1) {
         return gl_value_make_bool(1);
@@ -644,6 +651,9 @@ GL_BUILTIN(eq) {
     for (size_t i = 1; i < ARGC; ++i) {
         gl_value_t *second = NTH_VAL(i);
 
+        if (__gl_operand_is_nan(first) || __gl_operand_is_nan(second)) {
+            return gl_value_make_bool(0);
+        }
         if (gl_value_compare(first, second) != 0) {
             return gl_value_make_bool(0);
         }
@@ -662,6 +672,9 @@ GL_BUILTIN(gt) {
     for (size_t i = 1; i < ARGC; ++i) {
         gl_value_t *second = NTH_VAL(i);
 
+        if (__gl_operand_is_nan(first) || __gl_operand_is_nan(second)) {
+            return gl_value_make_bool(0);
+        }
         if (gl_value_compare(first, second) <= 0) {
             return gl_value_make_bool(0);
         }
@@ -681,6 +694,9 @@ GL_BUILTIN(lt) {
     for (size_t i = 1; i < ARGC; ++i) {
         gl_value_t *second = NTH_VAL(i);
 
+        if (__gl_operand_is_nan(first) || __gl_operand_is_nan(second)) {
+            return gl_value_make_bool(0);
+        }
         if (gl_value_compare(first, second) >= 0) {
             return gl_value_make_bool(0);
         }
@@ -700,6 +716,9 @@ GL_BUILTIN(ge) {
     for (size_t i = 1; i < ARGC; ++i) {
         gl_value_t *second = NTH_VAL(i);
 
+        if (__gl_operand_is_nan(first) || __gl_operand_is_nan(second)) {
+            return gl_value_make_bool(0);
+        }
         if (gl_value_compare(first, second) < 0) {
             return gl_value_make_bool(0);
         }
@@ -719,6 +738,9 @@ GL_BUILTIN(le) {
     for (size_t i = 1; i < ARGC; ++i) {
         gl_value_t *second = NTH_VAL(i);
 
+        if (__gl_operand_is_nan(first) || __gl_operand_is_nan(second)) {
+            return gl_value_make_bool(0);
+        }
         if (gl_value_compare(first, second) > 0) {
             return gl_value_make_bool(0);
         }

@@ -316,6 +316,134 @@ void test_long_double_math(void) {
     TEST(gl_value_get_bool(eval_str("(approx= (floor -2.5) -3.0)")) == 1, "floor still works");
 }
 
+void test_second_audit_fixes(void) {
+    // A long list must not cost one C frame per element when parsed syntax is
+    // converted into runtime data.
+    size_t elements = 50000;
+    size_t text_size = elements * 2 + 4;
+    char *text = malloc(text_size);
+    TEST(text != NULL, "deep list text allocated");
+    if (text != NULL) {
+        char *p = text;
+        *p++ = '(';
+        for (size_t i = 0; i < elements; ++i) {
+            p += sprintf(p, i + 1 < elements ? "1 " : "1");
+        }
+        *p++ = ')';
+        *p = '\0';
+
+        size_t source_size = strlen(text) + 64;
+        char *source = malloc(source_size);
+        TEST(source != NULL, "deep list source allocated");
+        if (source != NULL) {
+            sprintf(source, "(len (read \"%s\"))", text);
+            TEST(gl_value_get_int(eval_str(source)) == (int64_t)elements,
+                 "a long list converts from syntax without recursion");
+            free(source);
+        }
+        free(text);
+    }
+
+    // A failing element of an array literal aborts the literal instead of
+    // storing NULL.
+    TEST(eval_str("(sort [1 (car 1) 3])") == NULL, "a failing array literal element is an error");
+
+    // A failing &optional default aborts the call instead of unwinding twice.
+    eval_str("(defun opt-boom () (undefined-thing))");
+    eval_str("(defun opt-f (&optional (opt-x (opt-boom))) 1)");
+    TEST(eval_str("(opt-f)") == NULL, "a failing optional default is an error");
+    TEST(gl_value_get_int(eval_str("(opt-f 7)")) == 1, "an optional default is skipped when given");
+
+    // for walks a snapshot: a body that grows or shrinks the collection neither
+    // loops forever nor skips elements.
+    eval_str("(defvar for-v (vector 1 2 3 4))");
+    eval_str("(for (for-x for-v) (push for-v 9))");
+    TEST(gl_value_get_int(eval_str("(len for-v)")) == 8,
+         "for ignores elements pushed while running");
+    eval_str("(defvar for-w (vector 1 2 3 4))");
+    eval_str("(for (for-x for-w) (pop for-w))");
+    TEST(gl_value_get_int(eval_str("(len for-w)")) == 0,
+         "for visits every original element when popping");
+
+    // A global constant cannot be overwritten through a shadowing local.
+    eval_str("(defconst sg-k 1)");
+    TEST(eval_str("((lambda (sg-k) (set-global sg-k 5)) 2)") == NULL,
+         "set-global refuses a global constant hidden by a local");
+    TEST(gl_value_get_int(eval_str("sg-k")) == 1, "the global constant keeps its value");
+    eval_str("(defconst dc-k 1)");
+    TEST(eval_str("((lambda (dc-k) (defconst dc-k 5)) 2)") == NULL,
+         "defconst refuses to redefine a hidden constant");
+    TEST(gl_value_get_int(eval_str("dc-k")) == 1, "defconst left the constant unchanged");
+    TEST(eval_str("(set-global sg-k 1 2)") == NULL, "set-global rejects extra arguments");
+
+    // function requires a callable, not just a bound name.
+    eval_str("(defvar fn-x 5)");
+    TEST(eval_str("(function fn-x)") == NULL, "function rejects a plain variable");
+
+    // add-to-list with append keeps an improper tail.
+    eval_str("(defvar atl-x (cons 1 2))");
+    eval_str("(add-to-list atl-x 9 t)");
+    TEST(gl_value_get_int(eval_str("(car atl-x)")) == 1, "add-to-list append keeps the head");
+    TEST(gl_value_get_int(eval_str("(car (cdr atl-x))")) == 9, "add-to-list appends the element");
+    TEST(gl_value_get_int(eval_str("(cdr (cdr atl-x))")) == 2,
+         "add-to-list keeps the improper tail");
+
+    // Reader and math edge cases.
+    TEST(strcmp(gl_value_get_string(eval_str("\"a\\\"b\"")), "a\"b") == 0,
+         "an escaped quote does not end a string");
+    TEST(eval_str("(last nil)")->type == GL_VAL_NIL, "last of nil is nil");
+    TEST(gl_value_get_bool(eval_str("(= (tanh 20000) 1.0)")) == 1,
+         "tanh saturates instead of returning NaN");
+    TEST(gl_value_get_bool(eval_str("(= (tanh -20000) -1.0)")) == 1, "tanh saturates negatively");
+    TEST(gl_value_get_bool(eval_str("(= (trunc 10000000000000000000.0) 10000000000000000000.0)")) ==
+             1,
+         "trunc passes through values too large for an integer");
+
+    // Comparisons are a total order: they agree in both directions and sort is
+    // deterministic regardless of the input order.
+    TEST(gl_value_get_bool(eval_str("(< (quote a) 1)")) ==
+             gl_value_get_bool(eval_str("(> 1 (quote a))")),
+         "less-than and mirrored greater-than agree");
+    TEST(gl_value_compare(eval_str("(sort (list 3 1 \"b\" (quote a)))"),
+                          eval_str("(sort (list \"b\" (quote a) 3 1))")) == 0,
+         "sort is deterministic for mixed types");
+    TEST(gl_value_compare(eval_str("(sort (list (/ 0.0 0.0) 2 1))"),
+                          eval_str("(sort (list 1 2 (/ 0.0 0.0)))")) == 0,
+         "sort is deterministic with NaN");
+    TEST(gl_value_get_bool(eval_str("(= (/ 0.0 0.0) (/ 0.0 0.0))")) == 0,
+         "NaN is not equal to itself");
+    TEST(gl_value_get_bool(eval_str("(<= (/ 0.0 0.0) (/ 0.0 0.0))")) == 0,
+         "NaN is unordered in <=");
+    TEST(gl_value_get_bool(eval_str("(>= 1 (/ 0.0 0.0))")) == 0, "NaN is unordered in >=");
+    TEST(gl_value_get_bool(eval_str("(< (list 1 2) (list 1 2 3))")) == 1,
+         "a list prefix sorts first");
+    TEST(gl_value_get_bool(eval_str("(> (list 1 2 3) (list 1 2))")) == 1,
+         "a longer list sorts after its prefix");
+
+    // The stdlib loops no longer call predicates that copy their argument.
+    TEST(gl_value_get_int(eval_str("(len (take (range 0 2000) 2000))")) == 2000,
+         "take still works");
+    TEST(gl_value_get_int(eval_str("(len (drop (range 0 2000) 10))")) == 1990, "drop still works");
+    TEST(gl_value_get_int(eval_str("(len (flatten (range 0 2000)))")) == 2000,
+         "flatten still works");
+    TEST(gl_value_get_int(eval_str("(len (string-pad-left \"x\" 2000))")) == 2000,
+         "string-pad-left still works");
+
+    // A long parent chain is traced iteratively: one C frame per environment
+    // would overflow the stack here.
+    gl_value_t *parent = gl_global_env;
+    gl_value_t *env = NULL;
+    size_t root_mark = gl_gc_root_mark();
+    for (size_t i = 0; i < 100000; ++i) {
+        env = gl_value_make_env(gl_make_env(parent));
+        parent = env;
+    }
+    gl_gc_push_root(env);
+    gl_gc_collect();
+    gl_gc_roots_release(root_mark);
+    TEST(1, "GC traces a deep environment chain iteratively");
+}
+
 void test_singletons(void) {
     gl_value_t *nil1 = gl_value_make_nil();
     gl_value_t *nil2 = gl_value_make_nil();
@@ -2341,6 +2469,7 @@ int main(void) {
     test_recursion();
     test_parallel_let();
     test_long_double_math();
+    test_second_audit_fixes();
     test_audit_fixes();
     test_robustness();
     test_malformed_forms();

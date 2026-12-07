@@ -155,23 +155,15 @@
   "Returns STRING right-aligned in WIDTH characters, padded with spaces on the left."
   (assert (string? string) "STRING must be string")
   (assert (int? width) "WIDTH must be integer")
-  (let ((gap (- width (len string)))
-        (acc ""))
-    (while (> gap 0)
-      (set acc (string-append acc " "))
-      (set gap (- gap 1)))
-    (string-append acc string)))
+  (let ((gap (- width (len string))))
+    (string-append (if (> gap 0) (string-repeat " " gap) "") string)))
 
 (defun string-pad-right (string width)
   "Returns STRING left-aligned in WIDTH characters, padded with spaces on the right."
   (assert (string? string) "STRING must be string")
   (assert (int? width) "WIDTH must be integer")
-  (let ((gap (- width (len string)))
-        (acc string))
-    (while (> gap 0)
-      (set acc (string-append acc " "))
-      (set gap (- gap 1)))
-    acc))
+  (let ((gap (- width (len string))))
+    (string-append string (if (> gap 0) (string-repeat " " gap) ""))))
 
 (defun string-lines (text)
   "Returns the lines of TEXT, splitting on newlines and dropping a trailing carriage return."

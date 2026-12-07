@@ -10,7 +10,9 @@
 
 (defun last (x)
   "Returns the last element of X. Linear in the list length."
-  (nth x (1- (len x))))
+  (if (nil? x)
+      nil
+      (nth x (1- (len x)))))
 
 (defun caar (x)
   (car (car x)))
@@ -57,7 +59,9 @@
   (let ((acc nil)
         (cur lst)
         (i 0))
-    (while (and (< i count) (not (nil? cur)))
+    ;; CUR is tested directly: nil is the only false value, and wrapping the
+    ;; test in a Lisp function would deep-copy the remaining list every step.
+    (while (and (< i count) cur)
       (set acc (cons (car cur) acc))
       (set cur (cdr cur))
       (set i (+ i 1)))
@@ -68,7 +72,7 @@
   (assert (int? count) "COUNT must be integer")
   (let ((cur lst)
         (i 0))
-    (while (and (< i count) (not (nil? cur)))
+    (while (and (< i count) cur)
       (set cur (cdr cur))
       (set i (+ i 1)))
     cur))
@@ -90,9 +94,21 @@
     (while pending
       (let ((cur (car pending)))
         (set pending (cdr pending))
-        (if (or (nil? cur) (list? cur))
-            (set pending (append cur pending))
-            (set acc (cons cur acc)))))
+        ;; instanceof? is the primitive behind list?: the wrapper would deep-copy
+        ;; CUR on every step, which is quadratic for nested lists.
+        (cond
+          ((instanceof? list-t cur)
+           ;; Push the elements in order without copying CUR: append would
+           ;; deep-copy it as an argument.
+           (let ((rev nil))
+             (while cur
+               (set rev (cons (car cur) rev))
+               (set cur (cdr cur)))
+             (while rev
+               (set pending (cons (car rev) pending))
+               (set rev (cdr rev)))))
+          ((nil? cur) nil)
+          (else (set acc (cons cur acc))))))
     (reverse acc)))
 
 (defun assoc (key alist)

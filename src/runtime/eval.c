@@ -115,6 +115,14 @@ static gl_value_t *__gl_eval_array(gl_ast_node_t *node) {
     gl_value_array_init(arr, size, NULL);
     for (size_t i = 0; i < size; ++i) {
         arr->data[i] = gl_eval(node->value.array.data[i]);
+        if (arr->data[i] == NULL) {
+            // A failed element must not be stored: a literal holding NULL would
+            // crash later when the collection is used.
+            gl_value_array_destroy(arr);
+            free(arr);
+            gl_gc_roots_release(root_mark);
+            return NULL;
+        }
         gl_gc_push_root(arr->data[i]);
     }
     gl_value_t *res = gl_value_make_array_from(arr);
@@ -128,6 +136,12 @@ static gl_value_t *__gl_eval_vector(gl_ast_node_t *node) {
     gl_value_vector_init(vec, NULL);
     for (size_t i = 0; i < node->value.vector.size; ++i) {
         gl_value_t *elem = gl_eval(*gl_ast_vector_at(&node->value.vector, i));
+        if (elem == NULL) {
+            gl_value_vector_destroy(vec);
+            free(vec);
+            gl_gc_roots_release(root_mark);
+            return NULL;
+        }
         gl_gc_push_root(elem);
         gl_value_vector_push_back(vec, elem);
     }
@@ -211,10 +225,13 @@ static gl_value_t *__gl_bind_argument(gl_value_t *val) {
     return __gl_value_is_immutable(val) ? val : gl_value_copy(val);
 }
 
-static void __gl_define_function_args(const gl_function_t *function, gl_function_args_t *args,
-                                      gl_env_t *env) {
+// Returns 0 when an optional default fails to evaluate; the error has already
+// been reported, so the caller must abort the call instead of continuing with a
+// half-bound frame.
+static int __gl_define_function_args(const gl_function_t *function, gl_function_args_t *args,
+                                     gl_env_t *env) {
     if (!function->params) {
-        return;
+        return 1;
     }
 
     size_t arg_idx = 0;
@@ -234,8 +251,10 @@ static void __gl_define_function_args(const gl_function_t *function, gl_function
             } else {
                 if (p->default_val) {
                     gl_value_t *val = gl_eval(p->default_val);
-                    gl_env_bind_param(env, p->name,
-                                      val ? __gl_bind_argument(val) : gl_value_make_nil());
+                    if (val == NULL) {
+                        return 0;
+                    }
+                    gl_env_bind_param(env, p->name, __gl_bind_argument(val));
                 } else {
                     gl_env_bind_param(env, p->name, gl_value_make_nil());
                 }
@@ -250,6 +269,8 @@ static void __gl_define_function_args(const gl_function_t *function, gl_function
             arg_idx = argc;
         }
     }
+
+    return 1;
 }
 
 static gl_value_t *__gl_eval_tail(gl_ast_node_t *node);
@@ -472,11 +493,14 @@ static gl_value_t *__gl_eval_tail_impl(gl_ast_node_t *node, gl_owned_ast_t *owne
 
         gl_call_stack_pop_call();
         gl_call_stack_push_call(func_val, head);
-        __gl_define_function_args(function, argv, (gl_env_t *)gl_current_env()->val);
+        int bound = __gl_define_function_args(function, argv, (gl_env_t *)gl_current_env()->val);
 
         gl_function_args_destroy(argv);
         free(argv);
         gl_gc_roots_release(root_mark);
+        if (!bound) {
+            return NULL;
+        }
 
         gl_ast_node_t *last = NULL;
         gl_value_t *res = __gl_eval_leading_forms(function->tree, &last);
@@ -507,7 +531,9 @@ static gl_value_t *__gl_eval_tail(gl_ast_node_t *node) {
 // Binds parameters in the call frame environment, then evaluates the body.
 static gl_value_t *__gl_eval_function(gl_function_t *function, gl_function_args_t *args) {
     gl_value_t *env = gl_current_env();
-    __gl_define_function_args(function, args, (gl_env_t *)env->val);
+    if (!__gl_define_function_args(function, args, (gl_env_t *)env->val)) {
+        return NULL;
+    }
 
     gl_value_t *res = __gl_eval_function_tree(function->tree, (gl_env_t *)env->val);
     if (!res) {

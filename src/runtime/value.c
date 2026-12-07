@@ -17,6 +17,7 @@
 #endif
 
 #include <assert.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1105,7 +1106,15 @@ static int __gl_value_is_number(gl_value_t *val) {
     return val->type == GL_VAL_INT || val->type == GL_VAL_BIGNUM || val->type == GL_VAL_FLOAT;
 }
 
+// A total order over numbers. IEEE leaves NaN unordered, which would make
+// sort depend on the input order, so NaN sorts after every other number and
+// compares equal to itself; the comparison builtins keep the IEEE meaning.
 static int __gl_compare_ld(long double lhs, long double rhs) {
+    int lhs_nan = isnan(lhs);
+    int rhs_nan = isnan(rhs);
+    if (lhs_nan || rhs_nan) {
+        return lhs_nan == rhs_nan ? 0 : (lhs_nan ? 1 : -1);
+    }
     if (lhs == rhs) {
         return 0;
     }
@@ -1142,6 +1151,47 @@ static int __gl_value_compare_numbers(gl_value_t *lhs, gl_value_t *rhs) {
 // falls back to identity, which terminates a cycle: a value is always equal to
 // itself, and two distinct cyclic values are treated as different rather than
 // compared forever.
+// Ranks every value kind so that a comparison of different kinds is a total
+// order: without it, (< a b) and (> b a) could both be false for a and b of
+// different types, and sort would depend on the input order.
+static int __gl_type_rank(gl_value_type_t type) {
+    switch (type) {
+    case GL_VAL_INT:
+    case GL_VAL_BIGNUM:
+    case GL_VAL_FLOAT:
+        return 0;
+    case GL_VAL_NIL:
+        return 1;
+    case GL_VAL_SYMBOL:
+        return 2;
+    case GL_VAL_STRING:
+        return 3;
+    case GL_VAL_TYPEID:
+        return 4;
+    case GL_VAL_CONS:
+        return 5;
+    case GL_VAL_ARRAY:
+        return 6;
+    case GL_VAL_VECTOR:
+        return 7;
+    case GL_VAL_HASHMAP:
+        return 8;
+    case GL_VAL_FUNCTION:
+        return 9;
+    case GL_VAL_BUILTIN:
+        return 10;
+    case GL_VAL_SPFORM:
+        return 11;
+    case GL_VAL_MACRO:
+        return 12;
+    case GL_VAL_ENV:
+        return 13;
+    case GL_VAL_FILE:
+        return 14;
+    }
+    return 15;
+}
+
 static int __gl_value_compare(gl_value_t *lhs, gl_value_t *rhs, size_t depth) {
     // A value is equal to itself, which also terminates a cycle. Numbers are
     // excluded so that NaN keeps its IEEE meaning of never being equal.
@@ -1151,6 +1201,13 @@ static int __gl_value_compare(gl_value_t *lhs, gl_value_t *rhs, size_t depth) {
     if (depth >= GL_MAX_COMPARE_DEPTH) {
         return -1;
     }
+
+    int lhs_rank = __gl_type_rank(lhs->type);
+    int rhs_rank = __gl_type_rank(rhs->type);
+    if (lhs_rank != rhs_rank) {
+        return lhs_rank < rhs_rank ? -1 : 1;
+    }
+
     if (__gl_value_is_number(lhs)) {
         if (__gl_value_is_number(rhs)) {
             return __gl_value_compare_numbers(lhs, rhs);
