@@ -215,28 +215,33 @@ static void __gl_trace_value_table(gl_mark_stack_t *stack, gl_value_table_t *tab
     }
 }
 
+// The parent chain is followed iteratively: a closure chain built in a loop can
+// be far deeper than the evaluator's own recursion limit, and one C frame per
+// environment would overflow the stack during a collection.
 static void __gl_trace_env_raw(gl_mark_stack_t *stack, gl_env_t *raw) {
-    if (raw == NULL) {
-        return;
-    }
-    if (raw->variables) {
-        __gl_trace_value_table(stack, raw->variables);
-    }
-    if (raw->functions) {
-        __gl_trace_value_table(stack, raw->functions);
-    }
-    if (raw->constants) {
-        __gl_trace_value_table(stack, raw->constants);
-    }
-    for (size_t i = 0; i < raw->param_count; ++i) {
-        __gl_trace_value(stack, raw->params[i].value);
-    }
-    // The frame borrows the parameter names from this value, so it must stay
-    // alive as long as the frame does.
-    __gl_trace_value(stack, raw->param_owner);
+    while (raw != NULL) {
+        if (raw->variables) {
+            __gl_trace_value_table(stack, raw->variables);
+        }
+        if (raw->functions) {
+            __gl_trace_value_table(stack, raw->functions);
+        }
+        if (raw->constants) {
+            __gl_trace_value_table(stack, raw->constants);
+        }
+        for (size_t i = 0; i < raw->param_count; ++i) {
+            __gl_trace_value(stack, raw->params[i].value);
+        }
+        // The frame borrows the parameter names from this value, so it must
+        // stay alive as long as the frame does.
+        __gl_trace_value(stack, raw->param_owner);
 
-    if (raw->parent != NULL) {
-        __gl_trace_environment(stack, raw->parent);
+        gl_value_t *parent = raw->parent;
+        if (parent == NULL || parent->gc_marked) {
+            break;
+        }
+        parent->gc_marked = 1;
+        raw = parent->val;
     }
 }
 

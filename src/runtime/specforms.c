@@ -389,28 +389,35 @@ GL_SPECIAL_FORM(set_global) {
     }
     const char *var_name = name_node->value.symbol;
 
-    if (gl_env_is_const(env, var_name)) {
+    gl_ast_node_t *rest = gl_ast_cons_nth_cdr(args, 0);
+    gl_ast_node_t *value_form = rest && rest->type == GL_AST_CONS ? rest->value.cons.car : NULL;
+    if (value_form == NULL) {
+        __emit_syntax_error(args->location, "set-global requires a variable name and a value");
+        return NULL;
+    }
+    if (rest->value.cons.cdr->type != GL_AST_NIL) {
+        __emit_syntax_error(rest->value.cons.cdr->location,
+                            "set-global takes exactly a variable name and one value");
+        return NULL;
+    }
+
+    // The write targets the outermost frame, so only that frame's constant
+    // protection applies: a shadowing local binding must neither grant write
+    // access to a global constant nor hide it.
+    gl_env_t *global_env = env;
+    while (global_env->parent != NULL) {
+        global_env = (gl_env_t *)global_env->parent->val;
+    }
+    if (gl_env_is_const(global_env, var_name)) {
         char buf[256];
         snprintf(buf, sizeof(buf), "Cannot modify constant '%s'", var_name);
         __emit_syntax_error(name_node->location, buf);
         return NULL;
     }
 
-    gl_ast_node_t *value_form = gl_ast_cons_nth_car(gl_ast_cons_nth_cdr(args, 0), 0);
-    if (value_form == NULL) {
-        __emit_syntax_error(args->location, "set-global requires a variable name and a value");
-        return NULL;
-    }
     gl_value_t *var_value = gl_eval(value_form);
     if (var_value == NULL) {
         return NULL;
-    }
-
-    // Getting the global environment
-    gl_env_t *global_env = env;
-
-    while (global_env->parent != NULL) {
-        global_env = (gl_env_t *)global_env->parent->val;
     }
 
     gl_env_set_var(global_env, var_name, var_value);
@@ -838,6 +845,16 @@ GL_SPECIAL_FORM(function) {
             char buf[512];
             snprintf(buf, sizeof(buf), "undefined function '%s'", func_name);
             __emit_syntax_error(func->location, buf);
+            return NULL;
+        }
+        // A variable of the same name shadows an outer function; its value is
+        // not a function just because the name resolves.
+        if (res->type != GL_VAL_FUNCTION && res->type != GL_VAL_BUILTIN &&
+            res->type != GL_VAL_SPFORM) {
+            char buf[512];
+            snprintf(buf, sizeof(buf), "'%s' does not name a function", func_name);
+            __emit_syntax_error(func->location, buf);
+            return NULL;
         }
         return res;
     }
@@ -938,11 +955,12 @@ GL_SPECIAL_FORM(let) {
 
     const char **names = count > 0 ? malloc(sizeof(char *) * count) : NULL;
 
-    gl_value_t *parent_env = gl_current_env();
-    gl_env_t *new_env = gl_make_env(parent_env);
-    gl_value_t *new_env_val = gl_value_make_env(new_env);
-
-    gl_call_stack_push_env(new_env_val, args, "let");
+    // Bindings are parallel: every value is evaluated in the enclosing scope
+    // before the new frame exists, and the frame is only pushed afterwards.
+    // The evaluated values are rooted until they are bound, because creating
+    // the frame may itself allocate.
+    size_t root_mark = gl_gc_root_mark();
+    gl_value_t **values = count > 0 ? malloc(sizeof(gl_value_t *) * count) : NULL;
 
     curr = bindings_node;
     for (size_t i = 0; i < count; ++i) {
@@ -951,8 +969,9 @@ GL_SPECIAL_FORM(let) {
         gl_ast_node_t *val_ast = NULL;
 
         if (!__gl_parse_binding(binding, &name, &val_ast)) {
-            gl_call_stack_pop_env();
             free(names);
+            free(values);
+            gl_gc_roots_release(root_mark);
             return NULL;
         }
 
@@ -960,39 +979,39 @@ GL_SPECIAL_FORM(let) {
             char buf[256];
             snprintf(buf, sizeof(buf), "Cannot bind constant '%s'", name);
             __emit_syntax_error(binding->location, buf);
-            gl_call_stack_pop_env();
             free(names);
+            free(values);
+            gl_gc_roots_release(root_mark);
             return NULL;
         }
 
         names[i] = name;
-        gl_value_t *val = NULL;
-        if (val_ast != NULL) {
-            val = gl_eval(val_ast);
-            if (!val) {
-                gl_call_stack_pop_env();
-                free(names);
-                return NULL;
-            }
-        } else {
-            val = gl_value_make_nil();
+        gl_value_t *val = val_ast != NULL ? gl_eval(val_ast) : gl_value_make_nil();
+        if (!val) {
+            free(names);
+            free(values);
+            gl_gc_roots_release(root_mark);
+            return NULL;
         }
-
-        char temp_key[32];
-        snprintf(temp_key, sizeof(temp_key), " %zu", i);
-        gl_env_set_var(new_env, temp_key, val);
+        values[i] = val;
+        gl_gc_push_root(val);
 
         curr = curr->value.cons.cdr;
     }
 
+    gl_value_t *parent_env = gl_current_env();
+    gl_env_t *new_env = gl_make_env(parent_env);
+    gl_value_t *new_env_val = gl_value_make_env(new_env);
+
+    gl_call_stack_push_env(new_env_val, args, "let");
+
     for (size_t i = 0; i < count; ++i) {
-        char temp_key[32];
-        snprintf(temp_key, sizeof(temp_key), " %zu", i);
-        gl_value_t *val = gl_env_get_var(new_env, temp_key);
-        gl_env_set_var(new_env, names[i], val);
+        gl_env_set_var(new_env, names[i], values[i]);
     }
 
     free(names);
+    free(values);
+    gl_gc_roots_release(root_mark);
 
     gl_ast_node_t *body = args->value.cons.cdr;
     gl_value_t *res = __gl_eval_body(body);
@@ -1186,20 +1205,25 @@ GL_SPECIAL_FORM(for) {
             gl_gc_roots_release(root_mark);
             return NULL;
         }
-    } else if (iter_coll->type == GL_VAL_ARRAY) {
-        gl_value_array_t *arr = iter_coll->val;
-        for (size_t i = 0; i < arr->size; ++i) {
-            gl_env_set_var(new_env, var_name, gl_value_copy(arr->data[i]));
-            if (!__gl_eval_body(body)) {
-                gl_call_stack_pop_env();
-                gl_gc_roots_release(root_mark);
-                return NULL;
+    } else if (iter_coll->type == GL_VAL_ARRAY || iter_coll->type == GL_VAL_VECTOR) {
+        // The body may grow or shrink the collection, so the loop walks a
+        // snapshot of the elements that existed when it started.
+        gl_value_t *snapshot = gl_value_make_vector();
+        gl_gc_push_root(snapshot);
+        gl_value_vector_t *elems = gl_value_get_vector(snapshot);
+        if (iter_coll->type == GL_VAL_ARRAY) {
+            gl_value_array_t *arr = iter_coll->val;
+            for (size_t i = 0; i < arr->size; ++i) {
+                gl_value_vector_push_back(elems, gl_value_copy(arr->data[i]));
+            }
+        } else {
+            gl_value_vector_t *vec = iter_coll->val;
+            for (size_t i = 0; i < vec->size; ++i) {
+                gl_value_vector_push_back(elems, gl_value_copy(*gl_value_vector_at(vec, i)));
             }
         }
-    } else if (iter_coll->type == GL_VAL_VECTOR) {
-        gl_value_vector_t *vec = iter_coll->val;
-        for (size_t i = 0; i < vec->size; ++i) {
-            gl_env_set_var(new_env, var_name, gl_value_copy(*gl_value_vector_at(vec, i)));
+        for (size_t i = 0; i < elems->size; ++i) {
+            gl_env_set_var(new_env, var_name, gl_value_copy(*gl_value_vector_at(elems, i)));
             if (!__gl_eval_body(body)) {
                 gl_call_stack_pop_env();
                 gl_gc_roots_release(root_mark);
@@ -1373,6 +1397,11 @@ GL_SPECIAL_FORM(add_to_list) {
                 gl_value_cons_t *tail_cons = tail->val;
                 tail_cons->cdr = elem_cell;
             }
+            // An improper tail is data, not a terminator to drop: it stays
+            // attached after the appended element.
+            if (curr != NULL && curr->type != GL_VAL_NIL) {
+                ((gl_value_cons_t *)elem_cell->val)->cdr = curr;
+            }
             new_list = head;
         }
     }
@@ -1503,8 +1532,15 @@ GL_SPECIAL_FORM(defconst) {
         return NULL;
     }
 
-    if (gl_env_is_const(env, name)) {
-        gl_value_t *existing = gl_env_get_var(env, name);
+    // Constants live in the outermost frame, so a shadowing local binding must
+    // not hide an existing constant from the re-definition check.
+    gl_env_t *global_env = env;
+    while (global_env->parent != NULL) {
+        global_env = (gl_env_t *)global_env->parent->val;
+    }
+
+    if (gl_env_is_const(global_env, name)) {
+        gl_value_t *existing = gl_env_get_var(global_env, name);
         if (existing && gl_value_compare(existing, val) == 0) {
             return val;
         }
@@ -1512,11 +1548,6 @@ GL_SPECIAL_FORM(defconst) {
         snprintf(buf, sizeof(buf), "Cannot re-define constant '%s'", name);
         __emit_syntax_error(name_node->location, buf);
         return NULL;
-    }
-
-    gl_env_t *global_env = env;
-    while (global_env->parent != NULL) {
-        global_env = (gl_env_t *)global_env->parent->val;
     }
 
     gl_env_set_const(global_env, name, val);

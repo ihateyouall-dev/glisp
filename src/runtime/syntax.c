@@ -31,9 +31,35 @@ gl_value_t *gl_ast_to_value(gl_ast_node_t *node) {
         return gl_value_make_string(node->value.string);
     case GL_AST_NIL:
         return gl_value_make_nil();
-    case GL_AST_CONS:
-        return gl_value_make_cons_raw(gl_ast_to_value(node->value.cons.car),
-                                      gl_ast_to_value(node->value.cons.cdr));
+    case GL_AST_CONS: {
+        // The spine is walked iteratively: a long list is ordinary data and
+        // must not cost one C frame per element. Elements still recurse, but
+        // the parser bounds how deeply a form may nest.
+        size_t count = 0;
+        gl_ast_node_t *cur = node;
+        while (cur != NULL && cur->type == GL_AST_CONS) {
+            ++count;
+            cur = cur->value.cons.cdr;
+        }
+
+        gl_ast_node_t **cars = malloc(count * sizeof(gl_ast_node_t *));
+        if (cars == NULL) {
+            return NULL;
+        }
+        cur = node;
+        for (size_t i = 0; i < count; ++i) {
+            cars[i] = cur->value.cons.car;
+            cur = cur->value.cons.cdr;
+        }
+
+        gl_value_t *res = gl_ast_to_value(cur);
+        for (size_t i = count; i > 0; --i) {
+            res = gl_value_make_cons_raw(gl_ast_to_value(cars[i - 1]), res);
+        }
+
+        free(cars);
+        return res;
+    }
     case GL_AST_ARRAY: {
         gl_value_array_t *arr = malloc(sizeof(gl_value_array_t));
         gl_value_array_init(arr, node->value.array.size, NULL);

@@ -330,6 +330,11 @@ int gl_env_is_const(gl_env_t *env, const char *sym) {
     if (env->constants != NULL && gl_value_table_get(env->constants, sym) != NULL) {
         return 1;
     }
+    // A nearer ordinary binding shadows an outer constant, so a parameter or a
+    // let variable named "t" is writable even though the global "t" is not.
+    if (gl_env_has_local_var(env, sym)) {
+        return 0;
+    }
     if (env->parent != NULL) {
         return gl_env_is_const((gl_env_t *)env->parent->val, sym);
     }

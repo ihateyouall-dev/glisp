@@ -633,6 +633,13 @@ GL_BUILTIN(mod) {
     return gl_value_make_bignum(rem);
 }
 
+// The value comparison defines a total order so that sort is deterministic,
+// but IEEE arithmetic leaves NaN unordered: NaN is never equal to anything and
+// every ordered comparison with it is false.
+static int __gl_operand_is_nan(gl_value_t *val) {
+    return val->type == GL_VAL_FLOAT && isnan(gl_value_get_float(val));
+}
+
 GL_BUILTIN(eq) {
     if (ARGC == 1) {
         return gl_value_make_bool(1);
@@ -644,6 +651,9 @@ GL_BUILTIN(eq) {
     for (size_t i = 1; i < ARGC; ++i) {
         gl_value_t *second = NTH_VAL(i);
 
+        if (__gl_operand_is_nan(first) || __gl_operand_is_nan(second)) {
+            return gl_value_make_bool(0);
+        }
         if (gl_value_compare(first, second) != 0) {
             return gl_value_make_bool(0);
         }
@@ -662,6 +672,9 @@ GL_BUILTIN(gt) {
     for (size_t i = 1; i < ARGC; ++i) {
         gl_value_t *second = NTH_VAL(i);
 
+        if (__gl_operand_is_nan(first) || __gl_operand_is_nan(second)) {
+            return gl_value_make_bool(0);
+        }
         if (gl_value_compare(first, second) <= 0) {
             return gl_value_make_bool(0);
         }
@@ -681,6 +694,9 @@ GL_BUILTIN(lt) {
     for (size_t i = 1; i < ARGC; ++i) {
         gl_value_t *second = NTH_VAL(i);
 
+        if (__gl_operand_is_nan(first) || __gl_operand_is_nan(second)) {
+            return gl_value_make_bool(0);
+        }
         if (gl_value_compare(first, second) >= 0) {
             return gl_value_make_bool(0);
         }
@@ -700,6 +716,9 @@ GL_BUILTIN(ge) {
     for (size_t i = 1; i < ARGC; ++i) {
         gl_value_t *second = NTH_VAL(i);
 
+        if (__gl_operand_is_nan(first) || __gl_operand_is_nan(second)) {
+            return gl_value_make_bool(0);
+        }
         if (gl_value_compare(first, second) < 0) {
             return gl_value_make_bool(0);
         }
@@ -719,6 +738,9 @@ GL_BUILTIN(le) {
     for (size_t i = 1; i < ARGC; ++i) {
         gl_value_t *second = NTH_VAL(i);
 
+        if (__gl_operand_is_nan(first) || __gl_operand_is_nan(second)) {
+            return gl_value_make_bool(0);
+        }
         if (gl_value_compare(first, second) > 0) {
             return gl_value_make_bool(0);
         }
@@ -1741,7 +1763,7 @@ GL_BUILTIN(sqrt) {
     gl_value_t *val = NTH_VAL(0);
     EXPECT_NUMBER(val);
 
-    return gl_value_make_float(sqrt(gl_value_get_float(val)));
+    return gl_value_make_float(sqrtl(gl_value_get_float(val)));
 }
 
 GL_BUILTIN(fma) {
@@ -1759,7 +1781,7 @@ GL_BUILTIN(fma) {
     long double fy = gl_value_get_float(y);
     long double fz = gl_value_get_float(z);
 
-    return gl_value_make_float(fma(fx, fy, fz));
+    return gl_value_make_float(fmal(fx, fy, fz));
 }
 
 GL_BUILTIN(copysign) {
@@ -1774,7 +1796,7 @@ GL_BUILTIN(copysign) {
     long double fx = gl_value_get_float(x);
     long double fy = gl_value_get_float(y);
 
-    return gl_value_make_float(copysign(fx, fy));
+    return gl_value_make_float(copysignl(fx, fy));
 }
 
 GL_BUILTIN(exp) {
@@ -1783,7 +1805,7 @@ GL_BUILTIN(exp) {
     gl_value_t *val = NTH_VAL(0);
     EXPECT_NUMBER(val);
 
-    return gl_value_make_float(exp(gl_value_get_float(val)));
+    return gl_value_make_float(expl(gl_value_get_float(val)));
 }
 
 GL_BUILTIN(exp2) {
@@ -1792,7 +1814,7 @@ GL_BUILTIN(exp2) {
     gl_value_t *val = NTH_VAL(0);
     EXPECT_NUMBER(val);
 
-    return gl_value_make_float(exp2(gl_value_get_float(val)));
+    return gl_value_make_float(exp2l(gl_value_get_float(val)));
 }
 
 GL_BUILTIN(log) {
@@ -1801,7 +1823,7 @@ GL_BUILTIN(log) {
     gl_value_t *val = NTH_VAL(0);
     EXPECT_NUMBER(val);
 
-    return gl_value_make_float(log(gl_value_get_float(val)));
+    return gl_value_make_float(logl(gl_value_get_float(val)));
 }
 
 GL_BUILTIN(log2) {
@@ -1810,7 +1832,7 @@ GL_BUILTIN(log2) {
     gl_value_t *val = NTH_VAL(0);
     EXPECT_NUMBER(val);
 
-    return gl_value_make_float(log2(gl_value_get_float(val)));
+    return gl_value_make_float(log2l(gl_value_get_float(val)));
 }
 
 GL_BUILTIN(floor) {
@@ -1819,7 +1841,7 @@ GL_BUILTIN(floor) {
     gl_value_t *val = NTH_VAL(0);
     EXPECT_NUMBER(val);
 
-    return gl_value_make_float(floor(gl_value_get_float(val)));
+    return gl_value_make_float(floorl(gl_value_get_float(val)));
 }
 
 GL_BUILTIN(ceil) {
@@ -1828,7 +1850,7 @@ GL_BUILTIN(ceil) {
     gl_value_t *val = NTH_VAL(0);
     EXPECT_NUMBER(val);
 
-    return gl_value_make_float(ceil(gl_value_get_float(val)));
+    return gl_value_make_float(ceill(gl_value_get_float(val)));
 }
 
 GL_BUILTIN(round) {
@@ -1837,7 +1859,7 @@ GL_BUILTIN(round) {
     gl_value_t *val = NTH_VAL(0);
     EXPECT_NUMBER(val);
 
-    return gl_value_make_float(round(gl_value_get_float(val)));
+    return gl_value_make_float(roundl(gl_value_get_float(val)));
 }
 
 GL_BUILTIN(sin) {
@@ -1846,7 +1868,7 @@ GL_BUILTIN(sin) {
     gl_value_t *val = NTH_VAL(0);
     EXPECT_NUMBER(val);
 
-    return gl_value_make_float(sin(gl_value_get_float(val)));
+    return gl_value_make_float(sinl(gl_value_get_float(val)));
 }
 
 GL_BUILTIN(cos) {
@@ -1855,7 +1877,7 @@ GL_BUILTIN(cos) {
     gl_value_t *val = NTH_VAL(0);
     EXPECT_NUMBER(val);
 
-    return gl_value_make_float(cos(gl_value_get_float(val)));
+    return gl_value_make_float(cosl(gl_value_get_float(val)));
 }
 
 GL_BUILTIN(atan2) {
@@ -1867,7 +1889,7 @@ GL_BUILTIN(atan2) {
     EXPECT_NUMBER(y);
     EXPECT_NUMBER(x);
 
-    return gl_value_make_float(atan2(gl_value_get_float(y), gl_value_get_float(x)));
+    return gl_value_make_float(atan2l(gl_value_get_float(y), gl_value_get_float(x)));
 }
 
 GL_BUILTIN(pow) {
@@ -1886,7 +1908,7 @@ GL_BUILTIN(pow) {
         return NULL;
     }
 
-    return gl_value_make_float(pow(gl_value_get_float(x), gl_value_get_float(power)));
+    return gl_value_make_float(powl(gl_value_get_float(x), gl_value_get_float(power)));
 }
 
 static gl_file_mode_t __gl_parse_file_mode(const char *mode) {

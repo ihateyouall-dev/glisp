@@ -140,6 +140,11 @@ static gl_lex_token_t __lexer_read_token(gl_lexer_t *lexer) {
                 res.status = LEX_ERROR;
                 return res;
             }
+            // An escaped quote does not end the string; escapes are decoded
+            // later, the raw text is copied as is.
+            if (gl_lexer_current(lexer) == '\\' && gl_lexer_peek(lexer) != '\0') {
+                gl_lexer_advance(lexer);
+            }
             gl_lexer_advance(lexer);
         }
         size_t length = lexer->location.pos - start_pos;
