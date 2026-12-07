@@ -45,17 +45,17 @@ as plain digits, compare exactly with other numbers, and report their type as
 `bignum`; they are not limited to any fixed width. A float literal must fit in a
 `long double`, and an overflowing float literal is reported as an error.
 
-String literals are copied verbatim up to the next double quote; escapes are
-processed afterwards, when the parser builds the string node. Supported
-escapes are `\n`, `\r`, `\t`, `\a`, `\b`, `\f`, `\v`, `\\`, `\'`, `\?`, `\e`
-and `\E` (0x1B), `\xHH` with one or two hex digits, and octal with one to three
-digits (`\033`). An escape that is not listed keeps the character without the
-backslash: `"\U"` is the one-character string `U`. A `\x` with no hex digit
-after it is kept as `\x`. A trailing backslash is kept, so `"abc\"` is `abc\`.
-The reader stops at the first `"`, so a double quote cannot be embedded and
-`"\""` is a syntax error. A NUL byte from `\0` or `\x00` ends the string. The
-printer emits strings verbatim, so `write` cannot produce a form that the reader
-could read back.
+String literals run from the opening double quote to the next unescaped
+double quote; escapes are processed afterwards, when the parser builds the
+string node. Supported escapes are `\n`, `\r`, `\t`, `\a`, `\b`, `\f`, `\v`,
+`\\`, `\"`, `\'`, `\?`, `\e` and `\E` (0x1B), `\xHH` with one or two hex digits,
+and octal with one to three digits (`\033`). An escape that is not listed keeps
+the character without the backslash: `"\U"` is the one-character string `U`. A
+`\x` with no hex digit after it is kept as `\x`. A backslash escapes the
+character after it, so `"\""` is a string holding one double quote, and a
+backslash before the closing quote leaves the string unterminated. A NUL byte
+from `\0` or `\x00` ends the string. The printer emits strings verbatim, so
+`write` cannot produce a form that the reader could read back.
 
 The reader does not recognize dotted-pair syntax (`(a . b)`); improper lists can
 only be built programmatically with `cons`.

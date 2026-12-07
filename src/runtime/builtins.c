@@ -1594,7 +1594,8 @@ gl_value_t *gl_load_file(const char *filepath, const char *caller_unit) {
         }
     }
 
-    FILE *file = fopen(target_path, "r");
+    // Binary mode keeps a Ctrl-Z byte from ending the file early on Windows.
+    FILE *file = fopen(target_path, "rb");
     if (!file) {
         free(target_path);
         return NULL;
@@ -1620,6 +1621,18 @@ gl_value_t *gl_load_file(const char *filepath, const char *caller_unit) {
     size_t bytesread = fread(buf, sizeof(char), filesize, file);
     buf[bytesread] = '\0';
     fclose(file);
+
+    // The lexer measures the source with strlen, so an embedded NUL would
+    // silently truncate the unit; reject it instead.
+    if (strlen(buf) != bytesread) {
+        gl_diagnostic_report_error(gl_make_error(
+            GL_SYNTAX_ERROR, GL_ERROR,
+            (gl_location_t){.src = buf, .line = 1, .column = 1, .unit_name = target_path},
+            "Source contains a NUL byte"));
+        free(buf);
+        free(target_path);
+        return NULL;
+    }
 
     gl_register_source(buf, target_path);
 
@@ -2006,6 +2019,14 @@ GL_BUILTIN(open) {
     }
 
     FILE *file = fopen(filename_str, mode_str);
+#ifdef EMFILE
+    if (!file && (errno == EMFILE || errno == ENFILE)) {
+        // Unreachable open files keep their CRT handle until they are collected,
+        // and the collector only runs above the heap threshold.
+        gl_gc_collect();
+        file = fopen(filename_str, mode_str);
+    }
+#endif
     if (!file) {
         char err_buf[1024];
         snprintf(err_buf, sizeof(err_buf), "Cannot open file '%s': %s", filename_str,
@@ -2071,6 +2092,12 @@ GL_BUILTIN(write_str) {
             gl_diagnostic_report_error(gl_make_error(GL_TYPE_ERROR, GL_ERROR, called_at,
                                                      "File is not opened for writing"));
             return NULL;
+        }
+
+        // A stream opened for update requires a positioning call between a
+        // read and a write; without it the write fails.
+        if ((f->mode & GL_FILE_READ) && (f->mode & (GL_FILE_WRITE | GL_FILE_APPEND))) {
+            fseek(f->handle, 0, SEEK_CUR);
         }
 
         dest = f->handle;

@@ -167,12 +167,47 @@ void lexer_macros_tokens_test(void) {
     gl_lex_token_vector_destroy(&tokens);
 }
 
+void lexer_encoding_test(void) {
+    // A UTF-8 BOM is an encoding marker, not the start of a symbol.
+    gl_lexer_t bom = gl_make_lexer("\xEF\xBB\xBF"
+                                   "abc",
+                                   "");
+    gl_lex_token_vector_t bom_tokens = gl_lexer_tokenize(&bom);
+    TEST(bom_tokens.size == 2, "BOM does not produce a token");
+    TEST(gl_lex_token_vector_at(&bom_tokens, 0)->type == GL_LEX_SYMBOL, "BOM symbol type");
+    TEST(strcmp(gl_lex_token_vector_at(&bom_tokens, 0)->value, "abc") == 0, "BOM symbol value");
+    TEST(gl_lex_token_vector_at(&bom_tokens, 0)->location.column == 1,
+         "BOM does not shift columns");
+    gl_lex_token_vector_destroy(&bom_tokens);
+
+    // An escaped quote does not end the string; the raw text is kept.
+    gl_lexer_t escape = gl_make_lexer("\"a\\\"b\"", "");
+    gl_lex_token_vector_t escape_tokens = gl_lexer_tokenize(&escape);
+    TEST(escape_tokens.size == 2, "escaped quote tokens amount");
+    TEST(gl_lex_token_vector_at(&escape_tokens, 0)->type == GL_LEX_STRLITERAL,
+         "escaped quote STRLITERAL type");
+    TEST(strcmp(gl_lex_token_vector_at(&escape_tokens, 0)->value, "a\\\"b") == 0,
+         "escaped quote STRLITERAL value");
+    TEST(gl_lex_token_vector_at(&escape_tokens, 1)->type == GL_LEX_EOF,
+         "escaped quote does not swallow EOF");
+    gl_lex_token_vector_destroy(&escape_tokens);
+
+    // Columns count characters, not UTF-8 continuation bytes.
+    gl_lexer_t utf8 = gl_make_lexer("\"\xC3\xA9\" ]", "");
+    gl_lex_token_vector_t utf8_tokens = gl_lexer_tokenize(&utf8);
+    TEST(utf8_tokens.size == 3, "UTF-8 tokens amount");
+    TEST(gl_lex_token_vector_at(&utf8_tokens, 1)->location.column == 5,
+         "a multi-byte character is one column");
+    gl_lex_token_vector_destroy(&utf8_tokens);
+}
+
 int main(void) {
     lexer_test();
     lexer_tokenize_test();
     lexer_strliteral_test();
     lexer_bracket_tokens_test();
     lexer_macros_tokens_test();
+    lexer_encoding_test();
 
     return test_status;
 }

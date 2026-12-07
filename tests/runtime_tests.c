@@ -470,8 +470,8 @@ void test_math_audit_fixes(void) {
     TEST(gl_value_get_bool(eval_str("(= (mod 5.0 (/ 1.0 0.0)) 5.0)")) == 1,
          "mod with an infinite divisor");
     TEST(gl_value_get_bool(eval_str("(= (coth (/ 1.0 0.0)) 1.0)")) == 1, "coth of infinity");
-    TEST(gl_value_get_bool(eval_str("(= (hypot (/ 1.0 0.0) (/ 0.0 0.0)) (hypot (/ 0.0 0.0) (/ 1.0 0.0)))")) ==
-             1,
+    TEST(gl_value_get_bool(
+             eval_str("(= (hypot (/ 1.0 0.0) (/ 0.0 0.0)) (hypot (/ 0.0 0.0) (/ 1.0 0.0)))")) == 1,
          "hypot of an infinity and NaN does not depend on the order");
     TEST(gl_value_get_bool(eval_str("(= (/ 1.0 (abs -0.0)) (/ 1.0 0.0))")) == 1,
          "abs drops the sign of negative zero");
@@ -481,6 +481,20 @@ void test_math_audit_fixes(void) {
              0,
          "a huge integer is not approximately one");
     TEST(gl_value_get_bool(eval_str("(approx= 1 1)")) == 1, "approx= still accepts equal values");
+
+    // Callables and non-finite floats print as something meaningful.
+    TEST(strcmp(gl_value_get_string(eval_str("(to-string car)")), "#<builtin>") == 0,
+         "a builtin prints with a tag");
+    TEST(strcmp(gl_value_get_string(eval_str("(to-string if)")), "#<special-form>") == 0,
+         "a special form prints with a tag");
+    TEST(gl_value_get_bool(
+             eval_str("(string-starts-with? (to-string (lambda (x) x)) \"#<function\")")) == 1,
+         "a function prints with a tag");
+    TEST(strcmp(gl_value_get_string(eval_str("(to-string (/ 1.0 0.0))")), "inf") == 0,
+         "an infinity prints without a fractional suffix");
+    TEST(gl_value_get_bool(eval_str("(not (string-ends-with? (to-string (/ 0.0 0.0)) \".0\"))")) ==
+             1,
+         "NaN prints without a fractional suffix");
 }
 
 void test_singletons(void) {

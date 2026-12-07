@@ -87,6 +87,11 @@ static char *__get_line(const char *src, int line) {
     return res;
 }
 
+// A source line is shown in a window around the offending column: a generated
+// or minified line can be megabytes long, and printing it whole would bury the
+// message.
+#define GL_DIAGNOSTIC_MAX_WIDTH 160
+
 // Prints the source line followed by a caret under the offending column.
 void gl_diagnostic_show_frame(gl_location_t loc) {
     char *line = __get_line(loc.src, loc.line);
@@ -94,10 +99,36 @@ void gl_diagnostic_show_frame(gl_location_t loc) {
     const char *caret = __gl_color(GL_ANSI_BOLD GL_ANSI_FG_RED);
     const char *reset = __gl_color(GL_ANSI_RESET);
 
-    fprintf(stderr, "%s|%s %s\n", gutter, reset, line);
+    const char *text = line != NULL ? line : "";
+    size_t text_len = strlen(text);
+    size_t column = loc.column > 0 ? loc.column - 1 : 0;
+
+    size_t start = 0;
+    size_t end = text_len;
+    int left_gap = 0;
+    int right_gap = 0;
+
+    if (text_len > GL_DIAGNOSTIC_MAX_WIDTH) {
+        size_t half = GL_DIAGNOSTIC_MAX_WIDTH / 2;
+        if (column > half) {
+            start = column - half;
+            left_gap = 1;
+        }
+        end = start + GL_DIAGNOSTIC_MAX_WIDTH;
+        if (end >= text_len) {
+            end = text_len;
+        } else {
+            right_gap = 1;
+        }
+    }
+
+    fprintf(stderr, "%s|%s %s%.*s%s\n", gutter, reset, left_gap ? "..." : "", (int)(end - start),
+            text + start, right_gap ? "..." : "");
     free(line);
+
+    size_t caret_pos = (column >= start ? column - start : 0) + (left_gap ? 3 : 0);
     fprintf(stderr, "%s|%s %s", gutter, reset, caret);
-    for (size_t i = 1; i < loc.column; ++i) {
+    for (size_t i = 0; i < caret_pos; ++i) {
         fprintf(stderr, "~");
     }
     fprintf(stderr, "^%s\n", reset);

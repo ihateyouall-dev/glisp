@@ -18,6 +18,7 @@
 
 #include <assert.h>
 #include <math.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -801,188 +802,235 @@ static const char *__gl_typeid_str(gl_value_type_t type) {
 // Floats print with the shortest form that keeps 15 significant digits, so
 // 1.5 stays 1.5 instead of 1.500000, and an integral value keeps its type
 // visible as 1.0. Very large or small magnitudes still use exponent notation.
-static void __gl_fprint_float(FILE *file, long double num) {
+// Output sink: either a stream or a growing in-memory buffer. Rendering to a
+// buffer used to go through a temporary file on Windows, so every to-string
+// call paid for disk I/O.
+typedef struct {
+    FILE *file;
+    char *buf;
+    size_t len;
+    size_t cap;
+} gl_out_t;
+
+static void __gl_out_text(gl_out_t *out, const char *text, size_t len) {
+    if (out->file) {
+        fwrite(text, 1, len, out->file);
+        return;
+    }
+    if (out->len + len + 1 > out->cap) {
+        size_t cap = out->cap == 0 ? 64 : out->cap;
+        while (cap < out->len + len + 1) {
+            cap *= 2;
+        }
+        char *grown = realloc(out->buf, cap);
+        if (grown == NULL) {
+            return;
+        }
+        out->buf = grown;
+        out->cap = cap;
+    }
+    memcpy(out->buf + out->len, text, len);
+    out->len += len;
+    out->buf[out->len] = '\0';
+}
+
+static void __gl_out(gl_out_t *out, const char *fmt, ...) {
+    va_list args;
+
+    if (out->file) {
+        va_start(args, fmt);
+        vfprintf(out->file, fmt, args);
+        va_end(args);
+        return;
+    }
+
+    char stack[256];
+    va_start(args, fmt);
+    int needed = vsnprintf(stack, sizeof(stack), fmt, args);
+    va_end(args);
+    if (needed < 0) {
+        return;
+    }
+    if ((size_t)needed < sizeof(stack)) {
+        __gl_out_text(out, stack, (size_t)needed);
+        return;
+    }
+
+    char *heap = malloc((size_t)needed + 1);
+    if (heap == NULL) {
+        return;
+    }
+    va_start(args, fmt);
+    vsnprintf(heap, (size_t)needed + 1, fmt, args);
+    va_end(args);
+    __gl_out_text(out, heap, (size_t)needed);
+    free(heap);
+}
+
+static void __gl_fprint_float(gl_out_t *out, long double num) {
     char buf[64];
 
     snprintf(buf, sizeof(buf), "%.15Lg", num);
-    if (strpbrk(buf, ".eE") == NULL) {
+    // "inf" and "nan" have no fractional part; a ".0" suffix would suggest a
+    // decimal representation they do not have.
+    if (isfinite(num) && strpbrk(buf, ".eE") == NULL) {
         size_t len = strlen(buf);
         snprintf(buf + len, sizeof(buf) - len, ".0");
     }
-    fputs(buf, file);
+    __gl_out(out, "%s", buf);
 }
 
-static void __gl_fprint(FILE *file, gl_value_t *val, gl_walk_t *walk);
+static void __gl_fprint(gl_out_t *out, gl_value_t *val, gl_walk_t *walk);
 
 void gl_value_fprint(FILE *file, gl_value_t *val) {
     gl_walk_t walk = {0};
-    __gl_fprint(file, val, &walk);
+    gl_out_t out = {.file = file};
+    __gl_fprint(&out, val, &walk);
 }
 
-static void __gl_fprint(FILE *file, gl_value_t *val, gl_walk_t *walk) {
+static void __gl_fprint(gl_out_t *out, gl_value_t *val, gl_walk_t *walk) {
     if (!val) {
         return;
     }
     switch (val->type) {
     case GL_VAL_INT:
-        fprintf(file, "%" PRId64, (*(int64_t *)val->val));
+        __gl_out(out, "%" PRId64, (*(int64_t *)val->val));
         break;
     case GL_VAL_BIGNUM: {
         char *text = gl_bignum_to_string(val->val);
-        fputs(text, file);
+        __gl_out(out, "%s", text);
         free(text);
         break;
     }
     case GL_VAL_FLOAT:
-        __gl_fprint_float(file, *(long double *)val->val);
+        __gl_fprint_float(out, *(long double *)val->val);
         break;
     case GL_VAL_TYPEID:
-        fprintf(file, "%s", __gl_typeid_str(*(gl_value_type_t *)val->val));
+        __gl_out(out, "%s", __gl_typeid_str(*(gl_value_type_t *)val->val));
         break;
     case GL_VAL_STRING:
     case GL_VAL_SYMBOL:
-        fprintf(file, "%s", (char *)val->val);
+        __gl_out(out, "%s", (char *)val->val);
         break;
     case GL_VAL_NIL:
-        fprintf(file, "nil");
+        __gl_out(out, "nil");
         break;
     case GL_VAL_BUILTIN:
-    case GL_VAL_FUNCTION:
+        __gl_out(out, "#<builtin>");
+        break;
+    case GL_VAL_FUNCTION: {
+        gl_function_t *func = val->val;
+        __gl_out(out, "#<function %s>", func && func->name ? func->name : "anonymous");
+        break;
+    }
     case GL_VAL_SPFORM:
+        __gl_out(out, "#<special-form>");
+        break;
     case GL_VAL_ENV:
-        // Nothing to print now
+        __gl_out(out, "#<environment>");
         break;
     case GL_VAL_MACRO: {
         gl_function_t *macro = val->val;
-        fprintf(file, "#<macro %s>", macro && macro->name ? macro->name : "anonymous");
+        __gl_out(out, "#<macro %s>", macro && macro->name ? macro->name : "anonymous");
         break;
     }
     case GL_VAL_CONS: {
         if (walk->depth >= GL_MAX_VALUE_DEPTH) {
-            fprintf(file, "...");
+            __gl_out(out, "...");
             break;
         }
         if (!__gl_walk_enter(walk, val)) {
-            fprintf(file, "#<cycle>");
+            __gl_out(out, "#<cycle>");
             break;
         }
-        fprintf(file, "(");
+        __gl_out(out, "(");
         gl_value_t *cur = val;
         int first = 1;
         while (cur && cur->type == GL_VAL_CONS) {
             if (!first) {
-                fprintf(file, " ");
+                __gl_out(out, " ");
             }
             first = 0;
             gl_value_cons_t *cons = cur->val;
-            __gl_fprint(file, cons->car, walk);
+            __gl_fprint(out, cons->car, walk);
             cur = cons->cdr;
         }
         if (cur && cur->type != GL_VAL_NIL) {
-            fprintf(file, " . ");
-            __gl_fprint(file, cur, walk);
+            __gl_out(out, " . ");
+            __gl_fprint(out, cur, walk);
         }
-        fprintf(file, ")");
+        __gl_out(out, ")");
         __gl_walk_leave(walk);
         break;
     }
     case GL_VAL_ARRAY: {
         if (walk->depth >= GL_MAX_VALUE_DEPTH) {
-            fprintf(file, "...");
+            __gl_out(out, "...");
             break;
         }
         if (!__gl_walk_enter(walk, val)) {
-            fprintf(file, "#<cycle>");
+            __gl_out(out, "#<cycle>");
             break;
         }
-        fprintf(file, "[");
+        __gl_out(out, "[");
         gl_value_array_t *arr = val->val;
         if (arr && arr->size > 0) {
             for (size_t i = 0; i < arr->size; ++i) {
-                __gl_fprint(file, arr->data[i], walk);
+                __gl_fprint(out, arr->data[i], walk);
                 if (i + 1 < arr->size) {
-                    fprintf(file, " ");
+                    __gl_out(out, " ");
                 }
             }
         }
-        fprintf(file, "]");
+        __gl_out(out, "]");
         __gl_walk_leave(walk);
         break;
     }
     case GL_VAL_VECTOR: {
         if (walk->depth >= GL_MAX_VALUE_DEPTH) {
-            fprintf(file, "...");
+            __gl_out(out, "...");
             break;
         }
         if (!__gl_walk_enter(walk, val)) {
-            fprintf(file, "#<cycle>");
+            __gl_out(out, "#<cycle>");
             break;
         }
-        fprintf(file, "{");
+        __gl_out(out, "{");
         gl_value_vector_t *vec = val->val;
         if (vec && vec->size > 0) {
             for (size_t i = 0; i < vec->size; ++i) {
-                __gl_fprint(file, *gl_value_vector_at(vec, i), walk);
+                __gl_fprint(out, *gl_value_vector_at(vec, i), walk);
                 if (i + 1 < vec->size) {
-                    fprintf(file, " ");
+                    __gl_out(out, " ");
                 }
             }
         }
-        fprintf(file, "}");
+        __gl_out(out, "}");
         __gl_walk_leave(walk);
         break;
     }
     case GL_VAL_HASHMAP: {
         gl_value_hashmap_t *map = val->val;
-        fprintf(file, "#hashmap(%zu)", map ? map->size : 0);
+        __gl_out(out, "#hashmap(%zu)", map ? map->size : 0);
         break;
     }
     case GL_VAL_FILE: {
         gl_file_t *f = gl_value_get_file(val);
-        fprintf(file, "#<file %s %s>", f->name ? f->name : "unnamed",
-                f->is_open ? "open" : "closed");
+        __gl_out(out, "#<file %s %s>", f->name ? f->name : "unnamed",
+                 f->is_open ? "open" : "closed");
         break;
     }
     }
 }
 void gl_value_print(gl_value_t *val) { gl_value_fprint(stdout, val); }
 char *gl_value_to_string(gl_value_t *val) {
-#ifdef _WIN32
-    // open_memstream is not available on Windows; render through a temporary
-    // file and copy the result back into memory.
-    FILE *mem = tmpfile();
-    if (mem == NULL) {
+    gl_walk_t walk = {0};
+    gl_out_t out = {0};
+    __gl_fprint(&out, val, &walk);
+    if (out.buf == NULL) {
         return strdup("");
     }
-
-    gl_value_fprint(mem, val);
-    long size = ftell(mem);
-    if (size < 0) {
-        fclose(mem);
-        return strdup("");
-    }
-
-    rewind(mem);
-    char *buf = malloc((size_t)size + 1);
-    if (buf == NULL) {
-        fclose(mem);
-        return strdup("");
-    }
-
-    size_t read = fread(buf, 1, (size_t)size, mem);
-    buf[read] = '\0';
-    fclose(mem);
-    return buf;
-#else
-    char *buf = NULL;
-    size_t size = 0;
-
-    FILE *mem = open_memstream(&buf, &size);
-    gl_value_fprint(mem, val);
-
-    fclose(mem);
-    return buf;
-#endif
+    return out.buf;
 }
 
 int64_t gl_value_get_int(gl_value_t *val) {

@@ -41,8 +41,15 @@ void gl_lexer_init(gl_lexer_t *lexer, const char *src, char *unit_name) {
     lexer->location.column = 1;
     lexer->location.unit_name = unit_name;
 
+    // A UTF-8 byte order mark is an encoding marker, not source text.
+    if (lexer->len >= 3 && (unsigned char)src[0] == 0xEF && (unsigned char)src[1] == 0xBB &&
+        (unsigned char)src[2] == 0xBF) {
+        lexer->location.pos = 3;
+    }
+
     // Detecting UNIX shebang
-    if (lexer->len > 2 && src[0] == '#' && src[1] == '!') {
+    if (lexer->len > lexer->location.pos + 2 && src[lexer->location.pos] == '#' &&
+        src[lexer->location.pos + 1] == '!') {
         __lexer_skip_line(lexer);
     }
 }
@@ -52,12 +59,14 @@ char gl_lexer_current(gl_lexer_t *lexer) { return lexer->location.src[lexer->loc
 char gl_lexer_peek(gl_lexer_t *lexer) { return lexer->location.src[lexer->location.pos + 1]; }
 
 void gl_lexer_advance(gl_lexer_t *lexer) {
-    char ch = lexer->location.src[++lexer->location.pos];
+    unsigned char ch = (unsigned char)lexer->location.src[++lexer->location.pos];
 
     if (ch == '\n') {
         ++lexer->location.line;
         lexer->location.column = 0;
-    } else {
+    } else if ((ch & 0xC0) != 0x80) {
+        // A UTF-8 continuation byte belongs to the previous character, so it
+        // must not advance the column.
         ++lexer->location.column;
     }
 }

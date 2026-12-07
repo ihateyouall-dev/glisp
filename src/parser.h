@@ -14,6 +14,7 @@ typedef struct gl_parser_t {
     gl_lex_token_vector_t tokens; /**< Owned token stream. */
     size_t pos;                   /**< Index of the next token. */
     size_t depth;                 /**< Current nesting depth of the recursive descent. */
+    size_t prefix_depth;          /**< Nesting of quote-like prefix forms being parsed. */
 } gl_parser_t;
 
 /** Initializes a parser and tokenizes @p src. */

@@ -24,6 +24,7 @@ void gl_parser_init(gl_parser_t *parser, const char *src, const char *name) {
     parser->src = src;
     parser->pos = 0;
     parser->depth = 0;
+    parser->prefix_depth = 0;
 }
 
 gl_parser_t gl_make_parser(const char *src, const char *name) {
@@ -108,71 +109,78 @@ static gl_ast_node_t *__gl_parser_parse_expression(gl_parser_t *parser) {
     return res;
 }
 
+// Parses the operand of a prefix form. The missing-operand error is reported
+// only for the outermost prefix: an inner failure has already reported its
+// cause, and a chain of prefixes would otherwise print one diagnostic per
+// level.
+static gl_ast_node_t *__gl_parser_parse_prefix_operand(gl_parser_t *parser, gl_location_t location,
+                                                       const char *message) {
+    ++parser->prefix_depth;
+    gl_ast_node_t *operand = __gl_parser_parse_expression(parser);
+    --parser->prefix_depth;
+
+    if (operand == NULL && parser->prefix_depth == 0) {
+        gl_diagnostic_report_error(
+            gl_make_error(GL_SYNTAX_ERROR, GL_ERROR, location, (char *)message));
+    }
+    return operand;
+}
+
 // Decides which parser function to call for the current token.
 // Quote and funquote are prefix forms: they wrap the next expression.
 static gl_ast_node_t *__gl_parser_parse_form(gl_parser_t *parser) {
     gl_lex_token_t token = __gl_parser_current_token(parser);
 
     if (token.type == GL_LEX_QUOTE) {
-        gl_location_t quote_location = token.location;
         __gl_parser_advance(parser);
 
-        gl_ast_node_t *operand = __gl_parser_parse_expression(parser);
+        gl_ast_node_t *operand = __gl_parser_parse_prefix_operand(parser, token.location,
+                                                                  "Expected an expression after '");
         if (operand == NULL) {
-            gl_diagnostic_report_error(gl_make_error(GL_SYNTAX_ERROR, GL_ERROR, quote_location,
-                                                     "Expected an expression after '"));
             return NULL;
         }
         return gl_ast_make_quote(operand);
     }
 
     if (token.type == GL_LEX_FUNQUOTE) {
-        gl_location_t quote_location = token.location;
         __gl_parser_advance(parser);
 
-        gl_ast_node_t *operand = __gl_parser_parse_expression(parser);
+        gl_ast_node_t *operand = __gl_parser_parse_prefix_operand(
+            parser, token.location, "Expected an expression after #'");
         if (operand == NULL) {
-            gl_diagnostic_report_error(gl_make_error(GL_SYNTAX_ERROR, GL_ERROR, quote_location,
-                                                     "Expected an expression after #'"));
             return NULL;
         }
         return gl_ast_make_funquote(operand);
     }
 
     if (token.type == GL_LEX_QUASIQUOTE) {
-        gl_location_t quote_location = token.location;
         __gl_parser_advance(parser);
 
-        gl_ast_node_t *operand = __gl_parser_parse_expression(parser);
+        gl_ast_node_t *operand = __gl_parser_parse_prefix_operand(parser, token.location,
+                                                                  "Expected an expression after `");
         if (operand == NULL) {
-            gl_diagnostic_report_error(gl_make_error(GL_SYNTAX_ERROR, GL_ERROR, quote_location,
-                                                     "Expected an expression after `"));
             return NULL;
         }
         return gl_ast_make_quasiquote(operand);
     }
 
     if (token.type == GL_LEX_UNQUOTE) {
-        gl_location_t quote_location = token.location;
         __gl_parser_advance(parser);
 
-        gl_ast_node_t *operand = __gl_parser_parse_expression(parser);
+        gl_ast_node_t *operand = __gl_parser_parse_prefix_operand(parser, token.location,
+                                                                  "Expected an expression after ,");
         if (operand == NULL) {
-            gl_diagnostic_report_error(gl_make_error(GL_SYNTAX_ERROR, GL_ERROR, quote_location,
-                                                     "Expected an expression after ,"));
             return NULL;
         }
         return gl_ast_make_unquote(operand);
     }
 
     if (token.type == GL_LEX_UNQUOTE_SPLICING) {
-        gl_location_t quote_location = token.location;
         __gl_parser_advance(parser);
 
-        gl_ast_node_t *operand = __gl_parser_parse_expression(parser);
+        gl_ast_node_t *operand = __gl_parser_parse_prefix_operand(
+            parser, token.location, "Expected an expression after ,@");
         if (operand == NULL) {
-            gl_diagnostic_report_error(gl_make_error(GL_SYNTAX_ERROR, GL_ERROR, quote_location,
-                                                     "Expected an expression after ,@"));
             return NULL;
         }
         return gl_ast_make_unquote_splicing(operand);
@@ -213,6 +221,8 @@ static gl_ast_node_t *__gl_parser_parse_form(gl_parser_t *parser) {
         res = __gl_parser_parse_string(parser);
         break;
     case GL_LEX_EOF:
+        // End of input is the normal end of a unit; an unfinished form reports
+        // its own error at the level that started it.
         return NULL;
     default: {
         gl_diagnostic_report_error(gl_make_error(GL_SYNTAX_ERROR, GL_ERROR, token.location,

@@ -28,17 +28,17 @@
 
 // Counts unclosed brackets, skipping string literals and line comments, so the
 // REPL knows whether a form is complete. A negative result means the line closed
-// more than it opened; the parser then reports the real error.
-static int __gl_bracket_balance(const char *line) {
+// more than it opened; the parser then reports the real error. The string state
+// is carried in and out, because a string literal may span several lines.
+static int __gl_bracket_balance(const char *line, int *in_string) {
     int balance = 0;
-    int in_string = 0;
 
     for (const char *p = line; *p != '\0'; ++p) {
-        if (in_string) {
+        if (*in_string) {
             if (*p == '\\' && p[1] != '\0') {
                 ++p;
             } else if (*p == '"') {
-                in_string = 0;
+                *in_string = 0;
             }
             continue;
         }
@@ -47,7 +47,7 @@ static int __gl_bracket_balance(const char *line) {
             break;
         }
         if (*p == '"') {
-            in_string = 1;
+            *in_string = 1;
         } else if (*p == '(' || *p == '[' || *p == '{') {
             ++balance;
         } else if (*p == ')' || *p == ']' || *p == '}') {
@@ -173,6 +173,7 @@ int main(int argc, char **argv) {
         size_t buffer_len = 0;
         size_t buffer_cap = 0;
         int balance = 0;
+        int in_string = 0;
         int discard = 0;
 
         int need_more = 1;
@@ -218,7 +219,7 @@ int main(int argc, char **argv) {
             buffer_len += line_len;
 
             int empty_line = input[0] == '\0';
-            balance += __gl_bracket_balance(input);
+            balance += __gl_bracket_balance(input, &in_string);
             free(input);
 
             if (empty_line) {
