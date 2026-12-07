@@ -28,17 +28,23 @@
       (- 0 x)
       x))
 
-(defun min (a b)
-  "Returns the smaller of A and B."
-  (if (< a b)
-      a
-      b))
+(defun min (first &rest rest)
+  "Returns the smallest of FIRST and the values in REST."
+  (let ((result first))
+    (while rest
+      (if (< (car rest) result)
+          (set result (car rest)))
+      (set rest (cdr rest)))
+    result))
 
-(defun max (a b)
-  "Returns the larger of A and B."
-  (if (> a b)
-      a
-      b))
+(defun max (first &rest rest)
+  "Returns the largest of FIRST and the values in REST."
+  (let ((result first))
+    (while rest
+      (if (> (car rest) result)
+          (set result (car rest)))
+      (set rest (cdr rest)))
+    result))
 
 (defun clamp (x low high)
   "Return LOW if X < LOW, HIGH if X > HIGH, X if LOW <= X <= HIGH."
