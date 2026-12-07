@@ -1169,6 +1169,95 @@ static int __gl_compare_ld(long double lhs, long double rhs) {
     return lhs > rhs ? 1 : -1;
 }
 
+// Compares two non-negative decimal strings.
+static int __gl_compare_decimal(const char *lhs, const char *rhs) {
+    while (*lhs == '0' && lhs[1] != '\0') {
+        ++lhs;
+    }
+    while (*rhs == '0' && rhs[1] != '\0') {
+        ++rhs;
+    }
+
+    size_t lhs_len = strlen(lhs);
+    size_t rhs_len = strlen(rhs);
+    if (lhs_len != rhs_len) {
+        return lhs_len < rhs_len ? -1 : 1;
+    }
+    int cmp = strcmp(lhs, rhs);
+    return cmp < 0 ? -1 : (cmp > 0 ? 1 : 0);
+}
+
+// Compares a bignum with a float exactly. Converting the bignum to a float
+// would round it (2^100 + 1 becomes 2^100) and could even make it equal to an
+// infinity.
+static int __gl_value_compare_bignum_float(const gl_bignum_t *bignum, long double num) {
+    if (isnan(num)) {
+        return -1;
+    }
+    if (isinf(num)) {
+        return num > 0 ? -1 : 1;
+    }
+
+    long double integral = floorl(num);
+    long double fraction = num - integral;
+
+    int bignum_negative = bignum->sign < 0;
+    int num_negative = integral < 0;
+    if (bignum_negative != num_negative) {
+        return bignum_negative ? -1 : 1;
+    }
+
+    char *bignum_text = gl_bignum_to_string(bignum);
+    const char *bignum_digits = bignum_text[0] == '-' ? bignum_text + 1 : bignum_text;
+
+    // The integral part prints exactly, so the comparison is exact even when
+    // it is far beyond the range of any integer type.
+    int needed = snprintf(NULL, 0, "%.0Lf", fabsl(integral));
+    char *int_text = malloc((size_t)needed + 1);
+    snprintf(int_text, (size_t)needed + 1, "%.0Lf", fabsl(integral));
+
+    int cmp = __gl_compare_decimal(bignum_digits, int_text);
+    free(bignum_text);
+    free(int_text);
+
+    if (bignum_negative) {
+        cmp = -cmp;
+    }
+    if (cmp != 0) {
+        return cmp;
+    }
+    // Equal integral parts: the fraction puts the float above the bignum.
+    return fraction > 0 ? -1 : 0;
+}
+
+// Compares an int64 with a finite float exactly. Converting the int to long
+// double rounds it when the mantissa is narrower (2^53 + 1 becomes 2^53 on
+// platforms where long double is double).
+static int __gl_value_compare_int_float(int64_t integer, long double num) {
+    if (isnan(num)) {
+        return -1;
+    }
+    if (isinf(num)) {
+        return num > 0 ? -1 : 1;
+    }
+
+    long double integral = floorl(num);
+    long double fraction = num - integral;
+
+    if (integral >= 9223372036854775808.0) {
+        return -1;
+    }
+    if (integral < -9223372036854775808.0) {
+        return 1;
+    }
+
+    int64_t int_part = (int64_t)integral;
+    if (integer != int_part) {
+        return integer < int_part ? -1 : 1;
+    }
+    return fraction > 0 ? -1 : 0;
+}
+
 static int __gl_value_compare_numbers(gl_value_t *lhs, gl_value_t *rhs) {
     if (lhs->type == GL_VAL_BIGNUM) {
         if (rhs->type == GL_VAL_BIGNUM) {
@@ -1177,18 +1266,24 @@ static int __gl_value_compare_numbers(gl_value_t *lhs, gl_value_t *rhs) {
         if (rhs->type == GL_VAL_INT) {
             return gl_bignum_compare_int(lhs->val, gl_value_get_int(rhs));
         }
-        return __gl_compare_ld(gl_bignum_to_float(lhs->val), gl_value_get_float(rhs));
+        return __gl_value_compare_bignum_float(lhs->val, gl_value_get_float(rhs));
     }
     if (rhs->type == GL_VAL_BIGNUM) {
         if (lhs->type == GL_VAL_INT) {
             return -gl_bignum_compare_int(rhs->val, gl_value_get_int(lhs));
         }
-        return __gl_compare_ld(gl_value_get_float(lhs), gl_bignum_to_float(rhs->val));
+        return -__gl_value_compare_bignum_float(rhs->val, gl_value_get_float(lhs));
     }
     if (lhs->type == GL_VAL_INT && rhs->type == GL_VAL_INT) {
         int64_t lhs_val = gl_value_get_int(lhs);
         int64_t rhs_val = gl_value_get_int(rhs);
         return lhs_val == rhs_val ? 0 : (lhs_val > rhs_val ? 1 : -1);
+    }
+    if (lhs->type == GL_VAL_INT && rhs->type == GL_VAL_FLOAT) {
+        return __gl_value_compare_int_float(gl_value_get_int(lhs), gl_value_get_float(rhs));
+    }
+    if (lhs->type == GL_VAL_FLOAT && rhs->type == GL_VAL_INT) {
+        return -__gl_value_compare_int_float(gl_value_get_int(rhs), gl_value_get_float(lhs));
     }
     return __gl_compare_ld(gl_value_get_float(lhs), gl_value_get_float(rhs));
 }

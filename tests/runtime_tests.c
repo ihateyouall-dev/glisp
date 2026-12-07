@@ -510,6 +510,20 @@ void test_batch_audit_fixes(void) {
     eval_str("(defun tail-loop (n acc) (if (= n 0) acc (tailstep (- n 1) (+ acc 1))))");
     TEST(gl_value_get_int(eval_str("(tail-loop 20000 0)")) == 20000,
          "a macro in a tail loop still counts correctly");
+
+    // Exact integers compare with floats without rounding.
+    TEST(gl_value_get_bool(eval_str(
+             "(= 1267650600228229401496703205377 1267650600228229401496703205376.0)")) == 0,
+         "a bignum is not equal to the float it rounds to");
+    TEST(gl_value_get_bool(eval_str(
+             "(< 1267650600228229401496703205376.0 1267650600228229401496703205377)")) == 1,
+         "a bignum sorts after the float below it");
+    TEST(gl_value_get_bool(eval_str("(= 9007199254740993 9007199254740992.0)")) == 0,
+         "an int is not equal to the float it rounds to");
+    TEST(gl_value_get_bool(eval_str("(= (/ 1.0 0.0) 100000000000000000000)")) == 0,
+         "a finite integer is not equal to an infinity");
+    TEST(gl_value_get_bool(eval_str("(= 1 1.0)")) == 1, "an int still equals its float");
+    TEST(gl_value_get_bool(eval_str("(< -2 -1.5)")) == 1, "negative int and float compare");
 }
 
 void test_singletons(void) {
