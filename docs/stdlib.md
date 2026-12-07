@@ -63,8 +63,8 @@ whenever the standard library is loaded and are not part of the bare runtime
 | `(even? x)` | Integer parity test |
 | `(odd? x)` | Integer parity test |
 | `(abs x)` | Absolute value |
-| `(min a b)` | Smaller of two numbers |
-| `(max a b)` | Larger of two numbers |
+| `(min x ...)` | Smallest of one or more numbers |
+| `(max x ...)` | Largest of one or more numbers |
 | `(clamp x low high)` | Clamps `x` to `[low, high]` |
 | `(signum x)` | `-1`, `0`, or `1` |
 | `(frac? x)` | True for floats with a fractional part; `nil` for non-floats |

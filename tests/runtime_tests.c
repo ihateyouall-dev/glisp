@@ -905,6 +905,13 @@ void test_std_math_functions(void) {
 
     TEST(gl_value_get_int(eval_str("(min 3 5)")) == 3, "min");
     TEST(gl_value_get_int(eval_str("(max 3 5)")) == 5, "max");
+    TEST(gl_value_get_int(eval_str("(min 3)")) == 3, "min of one argument");
+    TEST(gl_value_get_int(eval_str("(max 3)")) == 3, "max of one argument");
+    TEST(gl_value_get_int(eval_str("(min 5 2 8 1 9)")) == 1, "min of many arguments");
+    TEST(gl_value_get_int(eval_str("(max 5 2 8 3 9)")) == 9, "max of many arguments");
+    TEST(gl_value_get_int(eval_str("(max -5 -2 -9)")) == -2, "max of negative arguments");
+    TEST(gl_value_get_float(eval_str("(min 2 1.5)")) == 1.5, "min mixes int and float");
+    TEST(eval_expr("(min)") == NULL, "min requires an argument");
     TEST(gl_value_get_int(eval_str("(clamp 10 0 5)")) == 5, "clamp above the range");
     TEST(gl_value_get_int(eval_str("(clamp -1 0 5)")) == 0, "clamp below the range");
     TEST(gl_value_get_int(eval_str("(clamp 3 0 5)")) == 3, "clamp inside the range");
