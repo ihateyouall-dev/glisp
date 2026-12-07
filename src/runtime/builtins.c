@@ -1408,7 +1408,8 @@ GL_BUILTIN(string_to_number) {
     errno = 0;
     if (is_float) {
         long double num = strtold(str, NULL);
-        return errno == ERANGE ? gl_value_make_nil() : gl_value_make_float(num);
+        // ERANGE also flags underflow, which still yields a usable subnormal.
+        return (errno == ERANGE && isinf(num)) ? gl_value_make_nil() : gl_value_make_float(num);
     }
 
     long long num = strtoll(str, NULL, 10);

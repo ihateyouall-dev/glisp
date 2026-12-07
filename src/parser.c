@@ -10,6 +10,7 @@
 #include "lexer.h"
 
 #include <errno.h>
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -79,7 +80,9 @@ static gl_ast_node_t *__gl_parser_parse_float(gl_parser_t *parser) {
     errno = 0;
     long double val = strtold(token.value, &endptr);
 
-    if (errno == ERANGE) {
+    // ERANGE covers overflow and underflow alike; a subnormal is a valid
+    // value, only an infinity is out of range.
+    if (errno == ERANGE && isinf(val)) {
         gl_diagnostic_report_error(
             gl_make_error(GL_SYNTAX_ERROR, GL_ERROR, token.location, "Numeric overflow"));
         return NULL;

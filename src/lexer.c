@@ -207,8 +207,9 @@ static gl_lex_token_t __lexer_read_token(gl_lexer_t *lexer) {
         while (isdigit(gl_lexer_current(lexer))) {
             gl_lexer_advance(lexer);
         }
-        // Detecting float literal
-        if (gl_lexer_current(lexer) == '.') {
+        // Detecting float literal; a bare trailing dot is not one, so "1." is
+        // not a number (string->number rejects it as well).
+        if (gl_lexer_current(lexer) == '.' && isdigit((unsigned char)gl_lexer_peek(lexer))) {
             res.type = GL_LEX_FLOATLITERAL;
             gl_lexer_advance(lexer);
             // Counting rest of digits after delimiter

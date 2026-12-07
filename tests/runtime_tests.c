@@ -552,6 +552,25 @@ void test_batch_audit_fixes(void) {
     eval_str("(push (hash-get hc2 \"a\") 2)");
     TEST(gl_value_get_int(eval_str("(len (hash-get hc \"a\"))")) == 1,
          "hash-copy does not share the values");
+
+    // A trailing dot is not a float, matching string->number.
+    TEST(eval_str("(read \"1.\")")->type == GL_VAL_SYMBOL, "a trailing dot does not make a float");
+    TEST(eval_str("(string->number \"1.\")")->type == GL_VAL_NIL,
+         "string->number rejects a trailing dot");
+
+    // Underflow to a subnormal is not an overflow error.
+    char subnormal[5000];
+    size_t at = 0;
+    subnormal[at++] = '0';
+    subnormal[at++] = '.';
+    for (size_t i = 0; i < 4931; ++i) {
+        subnormal[at++] = '0';
+    }
+    subnormal[at++] = '1';
+    subnormal[at] = '\0';
+    char subnormal_src[5200];
+    snprintf(subnormal_src, sizeof(subnormal_src), "(> %s 0.0)", subnormal);
+    TEST(eval_str(subnormal_src) != NULL, "a subnormal float literal parses");
 }
 
 void test_gc_stress_roots(void) {
