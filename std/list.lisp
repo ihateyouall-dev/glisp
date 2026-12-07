@@ -95,14 +95,15 @@ copies; array, vector and cons share their arguments."
     (while pending
       (let ((cur (car pending)))
         (set pending (cdr pending))
-        ;; instanceof? is the primitive behind list?: the wrapper would deep-copy
-        ;; CUR on every step, which is quadratic for nested lists.
+        ;; A type test compares typeids: list?, instanceof? and nil? are Lisp
+        ;; functions, and every Lisp call deep-copies its argument, which is
+        ;; quadratic over the successive suffixes.
         (cond
-          ((instanceof? list-t cur)
+          ((= (typeof cur) list-t)
            ;; Push the elements in order without copying CUR: append would
            ;; deep-copy it as an argument.
            (let ((rev nil))
-             (while (instanceof? list-t cur)
+             (while (= (typeof cur) list-t)
                (set rev (cons (car cur) rev))
                (set cur (cdr cur)))
              ;; An improper tail is an atom, not a terminator: queue it after
