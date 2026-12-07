@@ -497,6 +497,21 @@ void test_math_audit_fixes(void) {
          "NaN prints without a fractional suffix");
 }
 
+void test_batch_audit_fixes(void) {
+    // An improper list flattens its tail as an atom instead of failing.
+    TEST(gl_value_compare(eval_str("(flatten (cons 1 2))"), eval_str("(list 1 2)")) == 0,
+         "flatten keeps an improper tail");
+    TEST(eval_str("(flatten (list 1 (list 2 3) 4))")->type == GL_VAL_CONS,
+         "flatten still descends into nested lists");
+
+    // A macro used in tail position must not retain its expansions: the loop
+    // still returns the right value while running in bounded memory.
+    eval_str("(defmacro tailstep (n acc) `(tail-loop ,n ,acc))");
+    eval_str("(defun tail-loop (n acc) (if (= n 0) acc (tailstep (- n 1) (+ acc 1))))");
+    TEST(gl_value_get_int(eval_str("(tail-loop 20000 0)")) == 20000,
+         "a macro in a tail loop still counts correctly");
+}
+
 void test_singletons(void) {
     gl_value_t *nil1 = gl_value_make_nil();
     gl_value_t *nil2 = gl_value_make_nil();
@@ -2524,6 +2539,7 @@ int main(void) {
     test_long_double_math();
     test_second_audit_fixes();
     test_math_audit_fixes();
+    test_batch_audit_fixes();
     test_audit_fixes();
     test_robustness();
     test_malformed_forms();

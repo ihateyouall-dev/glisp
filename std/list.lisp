@@ -101,9 +101,13 @@
            ;; Push the elements in order without copying CUR: append would
            ;; deep-copy it as an argument.
            (let ((rev nil))
-             (while cur
+             (while (instanceof? list-t cur)
                (set rev (cons (car cur) rev))
                (set cur (cdr cur)))
+             ;; An improper tail is an atom, not a terminator: queue it after
+             ;; the elements so it is flattened like any other value.
+             (if cur
+                 (set pending (cons cur pending)))
              (while rev
                (set pending (cons (car rev) pending))
                (set rev (cdr rev)))))
