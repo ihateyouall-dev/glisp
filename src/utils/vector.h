@@ -80,6 +80,16 @@
         if (size > vec->capacity) {                                                                \
             __##Name##_grow(vec, size);                                                            \
         }                                                                                          \
+        if (size < vec->size) {                                                                    \
+            if (vec->destroy_fn) {                                                                 \
+                for (size_t i = size; i < vec->size; ++i) {                                        \
+                    vec->destroy_fn(&vec->data[i]);                                                \
+                }                                                                                  \
+            }                                                                                      \
+        } else if (size > vec->size) {                                                             \
+            /* New slots must not look like live elements to destroy or clear. */                  \
+            memset(&vec->data[vec->size], 0, (size - vec->size) * sizeof(T));                      \
+        }                                                                                          \
         vec->size = size;                                                                          \
     }                                                                                              \
     void Name##_clear(Name##_t *vec) {                                                             \

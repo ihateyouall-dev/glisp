@@ -1112,6 +1112,11 @@ GL_BUILTIN(sort) {
             ++size;
             cur = gl_value_get_cons(cur)->cdr;
         }
+        if (cur->type != GL_VAL_NIL) {
+            // Sorting an improper list would silently drop its tail.
+            __emit_type_error(NTH_LOC(0), "proper list", __gl_value_get_type_name(cur));
+            return NULL;
+        }
     } else if (coll->type == GL_VAL_ARRAY) {
         size = gl_value_get_array(coll)->size;
     } else if (coll->type == GL_VAL_VECTOR) {
@@ -1478,6 +1483,11 @@ GL_BUILTIN(apply) {
         while (cur && cur->type == GL_VAL_CONS) {
             rest_count++;
             cur = gl_value_get_cons(cur)->cdr;
+        }
+        if (cur != NULL && cur->type != GL_VAL_NIL) {
+            // Applying to an improper list would silently drop its tail.
+            __emit_type_error(NTH_LOC(ARGC - 1), "proper list", __gl_value_get_type_name(cur));
+            return NULL;
         }
     }
 

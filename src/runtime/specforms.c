@@ -313,8 +313,10 @@ GL_SPECIAL_FORM(lambda) {
     }
 
     gl_ast_node_t *tree = gl_ast_cons_nth_cdr(args, 0);
-    gl_value_t *res = gl_value_make_function("anonymous function", gl_ast_copy(tree), func_params,
-                                             gl_current_env());
+    // An anonymous function has no name: two distinct lambdas must not compare
+    // equal just because they print the same label.
+    gl_value_t *res =
+        gl_value_make_function(NULL, gl_ast_copy(tree), func_params, gl_current_env());
 
     return res;
 }
@@ -462,18 +464,27 @@ GL_SPECIAL_FORM(while) {
 
     gl_ast_node_t *body = gl_ast_cons_nth_cdr(args, 0);
 
+    // The condition value lives only in this C local while the body runs, and
+    // the collector does not scan the C stack, so it is rooted explicitly.
+    size_t root_mark = gl_gc_root_mark();
+    gl_gc_push_root(condition_val);
+
     // A failing body ends the loop: continuing would re-report the same error
     // for every iteration, and would never stop when the condition depends on
     // a form that already failed.
     while (gl_value_get_bool(condition_val)) {
         if (gl_specform_progn(env, body) == NULL) {
+            gl_gc_roots_release(root_mark);
             return NULL;
         }
+        gl_gc_roots_release(root_mark);
         condition_val = gl_eval(condition);
         if (condition_val == NULL) {
             return NULL;
         }
+        gl_gc_push_root(condition_val);
     }
+    gl_gc_roots_release(root_mark);
     return gl_value_make_nil();
 }
 

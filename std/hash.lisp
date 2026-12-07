@@ -28,6 +28,7 @@
     res))
 
 (defun hash-copy (table)
-  "Returns a shallow copy of TABLE."
+  "Returns a copy of TABLE. The values are copied too: a Lisp call binds copies
+of its arguments, and hash-merge passes every value through one."
   (assert (hash? table) "TABLE must be hashmap")
   (hash-merge table))

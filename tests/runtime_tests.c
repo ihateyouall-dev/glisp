@@ -524,6 +524,63 @@ void test_batch_audit_fixes(void) {
          "a finite integer is not equal to an infinity");
     TEST(gl_value_get_bool(eval_str("(= 1 1.0)")) == 1, "an int still equals its float");
     TEST(gl_value_get_bool(eval_str("(< -2 -1.5)")) == 1, "negative int and float compare");
+
+    // Anonymous functions are distinguished by identity and opaque values get
+    // a stable order, so a comparison is antisymmetric.
+    TEST(gl_value_get_bool(eval_str("(= (lambda (x) x) (lambda (x) x))")) == 0,
+         "distinct anonymous lambdas are not equal");
+    TEST(gl_value_get_bool(eval_str("(let ((a (hash)) (b (hash))) (not (= (< a b) (< b a))))")) ==
+             1,
+         "map order is antisymmetric");
+    TEST(gl_value_get_bool(eval_str(
+             "(not (= (< (typeof 1) (typeof \"s\")) (< (typeof \"s\") (typeof 1))))")) == 1,
+         "typeid order is antisymmetric");
+    TEST(gl_value_get_bool(eval_str("(let ((f (lambda (x) x)) (g (lambda (y) y))) "
+                                    "(not (= (< f g) (< g f))))")) == 1,
+         "function order is antisymmetric");
+
+    // Improper lists are rejected instead of silently losing their tail.
+    TEST(eval_str("(sort (cons 3 2))") == NULL, "sort rejects an improper list");
+    TEST(eval_str("(apply + (cons 1 2))") == NULL, "apply rejects an improper list");
+
+    // hash-copy returns an independent map, like every Lisp call does.
+    eval_str("(defvar hc (hash))");
+    eval_str("(hash-set hc \"a\" (vector 1))");
+    eval_str("(defvar hc2 (hash-copy hc))");
+    eval_str("(push (hash-get hc2 \"a\") 2)");
+    TEST(gl_value_get_int(eval_str("(len (hash-get hc \"a\"))")) == 1,
+         "hash-copy does not share the values");
+}
+
+void test_gc_stress_roots(void) {
+    // A collection inside a callback must not free values the runtime holds
+    // only in C locals.
+    gl_value_t *got = eval_str("(sort (list 3 1 2) (lambda (a b) (pragma gc-collect) (< a b)))");
+    TEST(got != NULL && gl_value_compare(got, eval_str("(list 1 2 3)")) == 0,
+         "sort survives a collection in its comparator");
+    got = eval_str("(map (lambda (x) (pragma gc-collect) (* x 2)) (list 1 2 3))");
+    TEST(got != NULL && gl_value_compare(got, eval_str("(list 2 4 6)")) == 0,
+         "map survives a collection in its callback");
+    got = eval_str("(filter (lambda (x) (pragma gc-collect) (> x 1)) (list 1 2 3))");
+    TEST(got != NULL && gl_value_compare(got, eval_str("(list 2 3)")) == 0,
+         "filter survives a collection in its predicate");
+    got = eval_str("(let ((a (progn (pragma gc-collect) (list 1 2))) "
+                   "(b (progn (pragma gc-collect) (list 3)))) (append a b))");
+    TEST(got != NULL && gl_value_compare(got, eval_str("(list 1 2 3)")) == 0,
+         "let survives a collection between initializers");
+
+    eval_str("(defmacro gc-macro (x) (pragma gc-collect) x)");
+    TEST(gl_value_get_int(eval_str("(gc-macro 42)")) == 42,
+         "a macro survives a collection while expanding");
+
+    eval_str("(defun gc-opt (&optional (x (progn (pragma gc-collect) 7))) x)");
+    TEST(gl_value_get_int(eval_str("(gc-opt)")) == 7, "an optional default survives a collection");
+
+    TEST(eval_str("(for (x (list 1 2 3)) (pragma gc-collect))")->type == GL_VAL_NIL,
+         "for survives a collection in its body");
+    eval_str("(defvar gc-atl (list 1))");
+    TEST(gl_value_compare(eval_str("(add-to-list gc-atl 2)"), eval_str("(list 2 1)")) == 0,
+         "add-to-list survives a collection");
 }
 
 void test_singletons(void) {
@@ -2554,6 +2611,7 @@ int main(void) {
     test_second_audit_fixes();
     test_math_audit_fixes();
     test_batch_audit_fixes();
+    test_gc_stress_roots();
     test_audit_fixes();
     test_robustness();
     test_malformed_forms();

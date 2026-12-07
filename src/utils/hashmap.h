@@ -137,6 +137,9 @@
         for (size_t i = 0; i < bucket->size; ++i) {                                                \
             Name##Entry_t *entry = Name##Bucket_at(bucket, i);                                     \
             if (strcmp(key, entry->key) == 0) {                                                    \
+                if (map->destroy_fn) {                                                             \
+                    map->destroy_fn(&entry->value);                                                \
+                }                                                                                  \
                 free(entry->key);                                                                  \
                 for (size_t j = i + 1; j < bucket->size; ++j) {                                    \
                     bucket->data[j - 1] = bucket->data[j];                                         \

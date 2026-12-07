@@ -1342,7 +1342,9 @@ static int __gl_value_compare(gl_value_t *lhs, gl_value_t *rhs, size_t depth) {
         return 0;
     }
     if (depth >= GL_MAX_COMPARE_DEPTH) {
-        return -1;
+        // Not identical, so the walk cannot decide: a stable pointer order
+        // keeps the comparison antisymmetric.
+        return (uintptr_t)lhs < (uintptr_t)rhs ? -1 : 1;
     }
 
     int lhs_rank = __gl_type_rank(lhs->type);
@@ -1360,15 +1362,9 @@ static int __gl_value_compare(gl_value_t *lhs, gl_value_t *rhs, size_t depth) {
     }
 
     if (lhs->type == GL_VAL_TYPEID) {
-        if (rhs->type == GL_VAL_TYPEID) {
-            if (*(gl_value_type_t *)lhs->val == *(gl_value_type_t *)rhs->val) {
-                return 0;
-            } else {
-                return -1;
-            }
-        } else {
-            return -1;
-        }
+        gl_value_type_t ltype = *(gl_value_type_t *)lhs->val;
+        gl_value_type_t rtype = *(gl_value_type_t *)rhs->val;
+        return ltype == rtype ? 0 : (ltype < rtype ? -1 : 1);
     }
 
     if (lhs->type == GL_VAL_SYMBOL) {
@@ -1433,7 +1429,11 @@ static int __gl_value_compare(gl_value_t *lhs, gl_value_t *rhs, size_t depth) {
     }
 
     if (lhs->type == GL_VAL_HASHMAP) {
-        return lhs == rhs ? 0 : -1;
+        if (lhs == rhs) {
+            return 0;
+        }
+        // Maps compare by identity, so distinct ones need a stable tie-break.
+        return (uintptr_t)lhs < (uintptr_t)rhs ? -1 : 1;
     }
 
     if (lhs->type == GL_VAL_CONS) {
@@ -1468,17 +1468,21 @@ static int __gl_value_compare(gl_value_t *lhs, gl_value_t *rhs, size_t depth) {
                     return 0;
                 }
                 if (f1->name && f2->name) {
-                    return strcmp(f1->name, f2->name);
+                    // Named functions compare by name, as documented.
+                    int cmp = strcmp(f1->name, f2->name);
+                    return cmp < 0 ? -1 : (cmp > 0 ? 1 : 0);
                 }
-                return -1;
+                return (uintptr_t)f1 < (uintptr_t)f2 ? -1 : 1;
             }
             if (lhs->val == rhs->val) {
                 return 0;
             }
+            return (uintptr_t)lhs->val < (uintptr_t)rhs->val ? -1 : 1;
         }
         return -1;
     }
-    return -1;
+    // Opaque kinds (environments, files) order by identity.
+    return (uintptr_t)lhs < (uintptr_t)rhs ? -1 : 1;
 }
 
 int gl_value_compare(gl_value_t *lhs, gl_value_t *rhs) { return __gl_value_compare(lhs, rhs, 0); }

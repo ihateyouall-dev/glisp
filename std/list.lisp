@@ -1,7 +1,8 @@
 ;;; list.lisp - List accessors and operations
 
 (defun list (&rest args)
-  "Returns ARGS as a list."
+  "Returns ARGS as a list. Collection arguments are copied, because a call binds
+copies; array, vector and cons share their arguments."
   args)
 
 (defun first (x)
