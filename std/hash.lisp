@@ -20,7 +20,7 @@
   "Returns a new map holding every entry of TABLES; later maps win on a shared key."
   (let ((res (hash))
         (rest tables))
-    (while (not (nil? rest))
+    (while rest
       (let ((current (car rest)))
         (assert (hash? current) "TABLES must be hashmaps")
         (hash-each (lambda (key value) (hash-set res key value)) current))

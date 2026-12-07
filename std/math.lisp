@@ -97,14 +97,22 @@
         (if (or (= r 0) (= (signum r) (signum b))) r (+ r b)))
       (- a (* b (floor (/ (float a) (float b)))))))
 
+(defun finite? (x)
+  "Returns t when X is a number that is neither an infinity nor NaN."
+  (and (number? x) (= (- x x) 0)))
+
 (defun approx= (a b &optional (rel-tol 0.0000001) (abs-tol 0.000000001))
   "Returns t if A is approximately equal to B."
   (assert (and (number? a) (number? b)) "Both A and B must be numbers")
   (if (= a b)
       t
-      (let ((diff (abs (- a b)))
-            (tolerance (max abs-tol (* rel-tol (max (abs a) (abs b))))))
-        (<= diff tolerance))))
+      ;; An infinity has no tolerance: only the exact comparison above can
+      ;; decide it, and NaN is not equal even to itself.
+      (if (and (finite? a) (finite? b))
+          (let ((diff (abs (- a b)))
+                (tolerance (max abs-tol (* rel-tol (max (abs a) (abs b))))))
+            (<= diff tolerance))
+          nil)))
 
 (defun gcd (a b)
   "Returns the greatest common divisor of A and B."
@@ -134,9 +142,10 @@
       (t
        (let ((max-val (max ax ay))
              (min-val (min ax ay)))
-         (let ((ratio (/ min-val max-val)))
-           (* max-val (sqrt (+ 1.0 (* ratio ratio))))))))))
-
+         (if (finite? max-val)
+             (let ((ratio (/ min-val max-val)))
+               (* max-val (sqrt (+ 1.0 (* ratio ratio)))))
+             max-val))))))
 (defun lerp (a b t-val)
   "Linearly interpolates between A and B by T-VAL."
   (assert (and (number? a) (number? b) (number? t-val)) "All arguments must be numbers")
@@ -148,7 +157,8 @@
 (defun frac? (x)
   "Checks if X has fractional part."
   (if (float? x)
-      (not (approx= x (trunc x)))
+      ;; Exact: a tolerance would call 1e-10 a whole number.
+      (not (= x (trunc x)))
       nil))
 
 (defun natural? (x)
@@ -225,7 +235,11 @@
 
 (defun asinh (x)
   (assert (number? x) "X must be number")
-  (log (+ x (sqrt (+ (* x x) 1)))))
+  ;; The formula cancels for negative X (x + sqrt(x^2+1) loses all precision),
+  ;; so it is only used on the positive side and mirrored by oddness.
+  (if (< x 0)
+      (- (asinh (- x)))
+      (log (+ x (sqrt (+ (* x x) 1))))))
 
 (defun acosh (x)
   (assert (and (number? x) (>= x 1)) "X must be >= 1")

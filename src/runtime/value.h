@@ -82,6 +82,9 @@ gl_value_t *gl_value_make_symbol(const char *sym);
 
 gl_value_t *gl_value_make_cons(gl_ast_cons_t cons);
 
+/** Converts a parsed literal AST into a value without evaluating it. */
+gl_value_t *gl_value_from_ast(gl_ast_node_t *node);
+
 gl_value_t *gl_value_make_cons_raw(gl_value_t *car, gl_value_t *cdr);
 
 gl_value_t *gl_value_make_string(char *str);

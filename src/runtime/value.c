@@ -185,7 +185,7 @@ gl_value_t *gl_value_make_cons(gl_ast_cons_t cons) {
 // Converts one parsed literal into a value. Quoted arrays and vectors keep
 // their element values, which the cons constructor needs because they can
 // appear inside a quoted list.
-static gl_value_t *__gl_value_from_ast(gl_ast_node_t *node) {
+gl_value_t *gl_value_from_ast(gl_ast_node_t *node) {
     switch (node->type) {
     case GL_AST_INT:
         return gl_value_make_int(node->value.integral);
@@ -203,7 +203,7 @@ static gl_value_t *__gl_value_from_ast(gl_ast_node_t *node) {
         gl_value_array_t *arr = malloc(sizeof(gl_value_array_t));
         gl_value_array_init(arr, node->value.array.size, NULL);
         for (size_t i = 0; i < node->value.array.size; ++i) {
-            arr->data[i] = __gl_value_from_ast(node->value.array.data[i]);
+            arr->data[i] = gl_value_from_ast(node->value.array.data[i]);
         }
         return gl_value_make_array_from(arr);
     }
@@ -211,7 +211,7 @@ static gl_value_t *__gl_value_from_ast(gl_ast_node_t *node) {
         gl_value_vector_t *vec = malloc(sizeof(gl_value_vector_t));
         gl_value_vector_init(vec, NULL);
         for (size_t i = 0; i < node->value.vector.size; ++i) {
-            gl_value_t *elem = __gl_value_from_ast(*gl_ast_vector_at(&node->value.vector, i));
+            gl_value_t *elem = gl_value_from_ast(*gl_ast_vector_at(&node->value.vector, i));
             gl_value_vector_push_back(vec, elem);
         }
         return gl_value_make_vector_from(vec);
@@ -1143,7 +1143,9 @@ static int __gl_value_compare_numbers(gl_value_t *lhs, gl_value_t *rhs) {
 // itself, and two distinct cyclic values are treated as different rather than
 // compared forever.
 static int __gl_value_compare(gl_value_t *lhs, gl_value_t *rhs, size_t depth) {
-    if (lhs == rhs) {
+    // A value is equal to itself, which also terminates a cycle. Numbers are
+    // excluded so that NaN keeps its IEEE meaning of never being equal.
+    if (lhs == rhs && !__gl_value_is_number(lhs)) {
         return 0;
     }
     if (depth >= GL_MAX_COMPARE_DEPTH) {

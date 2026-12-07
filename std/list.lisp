@@ -39,7 +39,7 @@
   "Returns the concatenation of lists A and B."
   (let ((rev (reverse a))
         (acc b))
-    (while (not (nil? rev))
+    (while rev
       (set acc (cons (car rev) acc))
       (set rev (cdr rev)))
     acc))
@@ -47,7 +47,7 @@
 (defun member (item lst)
   "Returns the sublist starting at ITEM, or nil when ITEM is absent."
   (let ((cur lst))
-    (while (and (not (nil? cur)) (not (= (car cur) item)))
+    (while (and cur (not (= (car cur) item)))
       (set cur (cdr cur)))
     cur))
 
@@ -76,7 +76,7 @@
 (defun zip (a b)
   "Returns a list of two-element lists from A and B, stopping at the shorter one."
   (let ((acc nil))
-    (while (and (not (nil? a)) (not (nil? b)))
+    (while (and a b)
       (set acc (cons (list (car a) (car b)) acc))
       (set a (cdr a))
       (set b (cdr b)))
@@ -86,10 +86,11 @@
   "Returns a flat list of the atoms in X, descending into nested lists."
   (let ((acc nil)
         (pending (list x)))
-    (while (not (nil? pending))
+    ;; nil is the empty list here, so (flatten nil) is nil, not (nil).
+    (while pending
       (let ((cur (car pending)))
         (set pending (cdr pending))
-        (if (list? cur)
+        (if (or (nil? cur) (list? cur))
             (set pending (append cur pending))
             (set acc (cons cur acc)))))
     (reverse acc)))
@@ -98,7 +99,7 @@
   "Returns the first pair in ALIST whose car is KEY, or nil when there is none."
   (let ((cur alist)
         (found nil))
-    (while (and (not (nil? cur)) (nil? found))
+    (while (and cur (nil? found))
       (if (= (car (car cur)) key)
           (set found (car cur)))
       (set cur (cdr cur)))
@@ -115,7 +116,7 @@
   "Returns ALIST without the pairs whose car is KEY."
   (let ((acc nil)
         (cur alist))
-    (while (not (nil? cur))
+    (while cur
       (if (not (= (car (car cur)) key))
           (set acc (cons (car cur) acc)))
       (set cur (cdr cur)))

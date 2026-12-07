@@ -230,6 +230,54 @@ void test_robustness(void) {
     gl_gc_roots_release(mark);
 }
 
+void test_audit_fixes(void) {
+    // quote returns literals as written, including the elements of arrays.
+    eval_str("(defvar quoted-a 1)");
+    TEST(strcmp(gl_value_get_string(eval_str("(to-string (quote [quoted-a]))")), "[quoted-a]") == 0,
+         "quote keeps array elements unevaluated");
+    TEST(strcmp(gl_value_get_string(eval_str("(to-string (quote {quoted-a}))")), "{quoted-a}") == 0,
+         "quote keeps vector elements unevaluated");
+
+    // A missing consequent gives nil in every position, as documented.
+    TEST(eval_str("(if t)")->type == GL_VAL_NIL, "if without a consequent is nil");
+    eval_str("(defun if-tail () (if t))");
+    TEST(eval_str("(if-tail)")->type == GL_VAL_NIL,
+         "if without a consequent is nil in tail position");
+
+    // Chained comparisons check every neighbouring pair.
+    TEST(gl_value_get_bool(eval_str("(< 1 2 3)")) == 1, "chained less-than holds");
+    TEST(gl_value_get_bool(eval_str("(< 1 3 2)")) == 0, "chained less-than fails on the last pair");
+    TEST(gl_value_get_bool(eval_str("(> 3 2 1)")) == 1, "chained greater-than holds");
+    TEST(gl_value_get_bool(eval_str("(> 3 1 2)")) == 0,
+         "chained greater-than fails on the last pair");
+    TEST(gl_value_get_bool(eval_str("(<= 1 2 2)")) == 1, "chained less-or-equal holds");
+    TEST(gl_value_get_bool(eval_str("(>= 2 2 1)")) == 1, "chained greater-or-equal holds");
+
+    // Malformed forms are reported instead of silently returning nil.
+    TEST(eval_str("(for)") == NULL, "for without a spec is an error");
+    TEST(eval_str("(set late 1 2)") == NULL, "set rejects extra arguments");
+
+    // The standard library edge cases found by the audit.
+    TEST(eval_str("(flatten nil)")->type == GL_VAL_NIL, "flatten of nil is nil");
+    TEST(eval_str("(flatten (list (list)))")->type == GL_VAL_NIL, "flatten drops empty lists");
+    TEST(gl_value_get_bool(eval_str("(approx= (/ 1.0 0.0) 1)")) == 0,
+         "an infinity is not approximately a finite number");
+    TEST(gl_value_get_bool(eval_str("(approx= (/ 1.0 0.0) (/ 1.0 0.0))")) == 1,
+         "an infinity is approximately itself");
+    TEST(gl_value_get_bool(eval_str("(approx= (/ 0.0 0.0) 1)")) == 0,
+         "NaN is never approximately equal");
+    TEST(gl_value_get_bool(eval_str("(approx= 1 1.0000001)")) == 1,
+         "close numbers stay approximately equal");
+    TEST(gl_value_get_bool(eval_str("(= (hypot (/ 1.0 0.0) (/ 1.0 0.0)) (/ 1.0 0.0))")) == 1,
+         "hypot of infinities is an infinity");
+    TEST(gl_value_get_bool(eval_str("(approx= (hypot 3 4) 5.0)")) == 1, "hypot still works");
+    TEST(gl_value_get_bool(eval_str("(frac? 0.0000000001)")) == 1,
+         "a tiny fraction is still a fraction");
+    TEST(gl_value_get_bool(eval_str("(frac? 2.0)")) == 0, "a whole float has no fraction");
+    TEST(gl_value_get_bool(eval_str("(approx= (asinh -2) (- (asinh 2)))")) == 1,
+         "asinh is odd for negative arguments");
+}
+
 void test_singletons(void) {
     gl_value_t *nil1 = gl_value_make_nil();
     gl_value_t *nil2 = gl_value_make_nil();
@@ -2253,6 +2301,7 @@ int main(void) {
     test_list_hofs_large();
     test_gensym();
     test_recursion();
+    test_audit_fixes();
     test_robustness();
     test_malformed_forms();
     test_param_lifetime();

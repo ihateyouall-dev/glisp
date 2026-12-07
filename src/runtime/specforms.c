@@ -39,9 +39,10 @@ GL_SPECIAL_FORM(if) {
         return NULL;
     }
 
-    // If have no actions, return boolean
+    // Without a consequent the form evaluates to nil, matching the
+    // documented rule for an if without an alternate and the tail path.
     if (args->value.cons.cdr->type == GL_AST_NIL) {
-        return gl_value_make_bool(gl_value_get_bool(condition_val));
+        return gl_value_make_nil();
     }
     gl_ast_node_t *if_true = gl_ast_cons_nth_car(args, 1);
     gl_ast_node_t *if_false = gl_ast_cons_nth_cdr(args, 1);
@@ -340,9 +341,15 @@ GL_SPECIAL_FORM(set) {
         return NULL;
     }
 
-    gl_ast_node_t *value_form = gl_ast_cons_nth_car(gl_ast_cons_nth_cdr(args, 0), 0);
+    gl_ast_node_t *rest = gl_ast_cons_nth_cdr(args, 0);
+    gl_ast_node_t *value_form = rest && rest->type == GL_AST_CONS ? rest->value.cons.car : NULL;
     if (value_form == NULL) {
         __emit_syntax_error(args->location, "set requires a variable name and a value");
+        return NULL;
+    }
+    if (rest->value.cons.cdr->type != GL_AST_NIL) {
+        __emit_syntax_error(rest->value.cons.cdr->location,
+                            "set takes exactly a variable name and one value");
         return NULL;
     }
     gl_value_t *var_value = gl_eval(value_form);
@@ -469,15 +476,9 @@ GL_SPECIAL_FORM(quote) {
         return NULL;
     }
 
-    if (node->type == GL_AST_SYMBOL) {
-        return gl_value_make_symbol(node->value.symbol);
-    }
-
-    if (node->type == GL_AST_CONS) {
-        return gl_value_make_cons(node->value.cons);
-    }
-
-    return gl_eval(node);
+    // Literals convert without evaluation: quoting an array or a vector keeps
+    // its elements as written.
+    return gl_value_from_ast(node);
 }
 
 // --- quasiquote -----------------------------------------------------------
@@ -1100,7 +1101,9 @@ GL_SPECIAL_FORM(pragma) {
 // for binds a fresh variable in a new frame and copies each element.
 GL_SPECIAL_FORM(for) {
     if (!args || args->type == GL_AST_NIL) {
-        return gl_value_make_nil();
+        __emit_syntax_error(args ? args->location : (gl_location_t){0},
+                            "Malformed for form: expected list of variable name and collection");
+        return NULL;
     }
     if (args->type != GL_AST_CONS) {
         __emit_syntax_error(args->location,
