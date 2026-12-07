@@ -444,6 +444,45 @@ void test_second_audit_fixes(void) {
     TEST(1, "GC traces a deep environment chain iteratively");
 }
 
+void test_math_audit_fixes(void) {
+    // Inverse hyperbolic functions stay accurate for integer, huge and tiny
+    // arguments instead of dividing integers or cancelling.
+    TEST(gl_value_get_bool(eval_str("(approx= (acoth -2) -0.5493061443340548)")) == 1,
+         "acoth of an integer");
+    TEST(gl_value_get_bool(eval_str("(approx= (acsch 100) 0.009999833334166664)")) == 1,
+         "acsch of an integer");
+    TEST(gl_value_get_bool(eval_str("(> (acoth (pow 10.0 300)) 0.0)")) == 1,
+         "acoth of a huge number does not round to zero");
+    TEST(gl_value_get_bool(eval_str("(= (acoth (/ 1.0 0.0)) 0.0)")) == 1, "acoth of infinity");
+    TEST(gl_value_get_bool(eval_str("(= (asinh 0.00000000000000000001) 0.00000000000000000001)")) ==
+             1,
+         "asinh of a tiny number keeps its digits");
+    TEST(gl_value_get_bool(eval_str("(= (atanh 0.00000000000000000001) 0.00000000000000000001)")) ==
+             1,
+         "atanh of a tiny number keeps its digits");
+    TEST(gl_value_get_bool(eval_str("(approx= (acosh (pow 10.0 3000)) 6908.4484261627)")) == 1,
+         "acosh does not overflow for a huge argument");
+    TEST(gl_value_get_bool(eval_str("(approx= (asinh (pow 10.0 3000)) 6908.4484261627)")) == 1,
+         "asinh does not overflow for a huge argument");
+
+    TEST(gl_value_get_bool(eval_str("(= (rem 5.0 (/ 1.0 0.0)) 5.0)")) == 1,
+         "rem with an infinite divisor");
+    TEST(gl_value_get_bool(eval_str("(= (mod 5.0 (/ 1.0 0.0)) 5.0)")) == 1,
+         "mod with an infinite divisor");
+    TEST(gl_value_get_bool(eval_str("(= (coth (/ 1.0 0.0)) 1.0)")) == 1, "coth of infinity");
+    TEST(gl_value_get_bool(eval_str("(= (hypot (/ 1.0 0.0) (/ 0.0 0.0)) (hypot (/ 0.0 0.0) (/ 1.0 0.0)))")) ==
+             1,
+         "hypot of an infinity and NaN does not depend on the order");
+    TEST(gl_value_get_bool(eval_str("(= (/ 1.0 (abs -0.0)) (/ 1.0 0.0))")) == 1,
+         "abs drops the sign of negative zero");
+    TEST(gl_value_get_bool(eval_str("(= (/ 1.0 (abs -5.5)) (/ 1.0 5.5))")) == 1,
+         "abs of a negative float");
+    TEST(gl_value_get_bool(eval_str("(approx= (string->number (string-repeat \"9\" 5000)) 1.0)")) ==
+             0,
+         "a huge integer is not approximately one");
+    TEST(gl_value_get_bool(eval_str("(approx= 1 1)")) == 1, "approx= still accepts equal values");
+}
+
 void test_singletons(void) {
     gl_value_t *nil1 = gl_value_make_nil();
     gl_value_t *nil2 = gl_value_make_nil();
@@ -2470,6 +2509,7 @@ int main(void) {
     test_parallel_let();
     test_long_double_math();
     test_second_audit_fixes();
+    test_math_audit_fixes();
     test_audit_fixes();
     test_robustness();
     test_malformed_forms();

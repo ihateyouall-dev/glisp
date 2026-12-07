@@ -24,9 +24,12 @@
 
 (defun abs (x)
   "Returns the absolute value of X."
-  (if (< x 0)
-      (- 0 x)
-      x))
+  (if (float? x)
+      ;; -0.0 is not less than zero, so its sign has to be dropped explicitly.
+      (copysign x 1.0)
+      (if (< x 0)
+          (- 0 x)
+          x)))
 
 (defun min (a b)
   "Returns the smaller of A and B."
@@ -93,17 +96,22 @@
 (defun rem (a b)
   "Returns the remainder of A divided by B, truncated toward zero."
   (assert (and (number? a) (number? b)) "A and B must be numbers")
-  (if (and (int? a) (int? b))
-      (% a b)
-      (- a (* b (trunc (/ (float a) (float b)))))))
+  (cond
+    ((and (int? a) (int? b)) (% a b))
+    ;; A finite number over an infinite divisor has a zero quotient.
+    ((and (not (finite? b)) (or (> b 0.0) (< b 0.0))) (float a))
+    (else (- a (* b (trunc (/ (float a) (float b))))))))
 
 (defun mod (a b)
   "Returns the floored modulo of A by B; the sign follows B."
   (assert (and (number? a) (number? b)) "A and B must be numbers")
-  (if (and (int? a) (int? b))
-      (let ((r (% a b)))
-        (if (or (= r 0) (= (signum r) (signum b))) r (+ r b)))
-      (- a (* b (floor (/ (float a) (float b)))))))
+  (cond
+    ((and (int? a) (int? b))
+     (let ((r (% a b)))
+       (if (or (= r 0) (= (signum r) (signum b))) r (+ r b))))
+    ;; A finite number over an infinite divisor has a zero quotient.
+    ((and (not (finite? b)) (or (> b 0.0) (< b 0.0))) (float a))
+    (else (- a (* b (floor (/ (float a) (float b))))))))
 
 (defun finite? (x)
   "Returns t when X is a number that is neither an infinity nor NaN."
@@ -117,9 +125,15 @@
       ;; An infinity has no tolerance: only the exact comparison above can
       ;; decide it, and NaN is not equal even to itself.
       (if (and (finite? a) (finite? b))
-          (let ((diff (abs (- a b)))
-                (tolerance (max abs-tol (* rel-tol (max (abs a) (abs b))))))
-            (<= diff tolerance))
+          ;; A huge integer converts to an infinity, and so would its
+          ;; tolerance, which would make everything approximately equal.
+          (let ((fa (float a))
+                (fb (float b)))
+            (if (and (finite? fa) (finite? fb))
+                (let ((diff (abs (- fa fb)))
+                      (tolerance (max abs-tol (* rel-tol (max (abs fa) (abs fb))))))
+                  (<= diff tolerance))
+                nil))
           nil)))
 
 (defun gcd (a b)
@@ -147,6 +161,10 @@
     (cond
       ((= ax 0.0) ay)
       ((= ay 0.0) ax)
+      ;; NaN is not equal to itself. An infinity dominates it, otherwise NaN
+      ;; propagates - and max/min cannot decide that, since NaN is unordered.
+      ((not (= ax ax)) (if (and (> ay 0.0) (not (finite? ay))) ay ax))
+      ((not (= ay ay)) (if (and (> ax 0.0) (not (finite? ax))) ax ay))
       (t
        (let ((max-val (max ax ay))
              (min-val (min ax ay)))
@@ -235,7 +253,10 @@
 
 (defun coth (x)
   (assert (and (number? x) (not (= x 0))) "X must be non-zero number")
-  (/ (cosh x) (sinh x)))
+  ;; cosh and sinh both overflow to infinity for large X.
+  (if (> (abs x) 40.0)
+      (copysign 1.0 x)
+      (/ (cosh x) (sinh x))))
 
 (defun sech (x)
   (assert (number? x) "X must be number")
@@ -251,19 +272,32 @@
   ;; so it is only used on the positive side and mirrored by oddness.
   (if (< x 0)
       (- (asinh (- x)))
-      (log (+ x (sqrt (+ (* x x) 1))))))
+      (cond
+        ;; log(1 + x) keeps no significant digit of a tiny X.
+        ((< x 0.00001) (- x (/ (* x x x) 6.0)))
+        ;; x * x overflows for huge X, where the result is log(2x). The
+        ;; threshold is written out because the reader has no exponent syntax.
+        ((> x 1000000000000000000.0) (+ (log x) (log 2.0)))
+        (else (log (+ x (sqrt (+ (* x x) 1))))))))
 
 (defun acosh (x)
   (assert (and (number? x) (>= x 1)) "X must be >= 1")
-  (log (+ x (sqrt (- (* x x) 1)))))
+  ;; x * x overflows for huge X, where the result is log(2x).
+  (if (> x 1000000000000000000.0)
+      (+ (log x) (log 2.0))
+      (log (+ x (sqrt (- (* x x) 1))))))
 
 (defun atanh (x)
   (assert (and (number? x) (< (abs x) 1.0)) "X must be in range (-1, 1)")
-  (* 0.5 (log (/ (+ 1 x) (- 1 x)))))
+  (if (< (abs x) 0.00001)
+      ;; log(1 + 2x) keeps no significant digit of a tiny X.
+      (+ x (/ (* x x x) 3.0))
+      (* 0.5 (log (/ (+ 1 x) (- 1 x))))))
 
 (defun acoth (x)
   (assert (and (number? x) (> (abs x) 1.0)) "X must satisfy |x| > 1")
-  (* 0.5 (log (/ (+ x 1) (- x 1)))))
+  ;; (x+1)/(x-1) rounds to 1 for huge X; the reciprocal form stays accurate.
+  (atanh (/ 1.0 x)))
 
 (defun asech (x)
   (assert (and (number? x) (> x 0) (<= x 1)) "X must be in range (0, 1]")
@@ -271,4 +305,5 @@
 
 (defun acsch (x)
   (assert (and (number? x) (not (= x 0))) "X must be non-zero number")
-  (log (+ (/ 1 x) (/ (sqrt (+ 1 (* x x))) (abs x)))))
+  ;; The direct formula divides by an integer X and cancels; 1/x is exact.
+  (asinh (/ 1.0 x)))
