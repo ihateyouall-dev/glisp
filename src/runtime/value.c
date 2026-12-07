@@ -836,16 +836,15 @@ static void __gl_out_text(gl_out_t *out, const char *text, size_t len) {
 
 static void __gl_out(gl_out_t *out, const char *fmt, ...) {
     va_list args;
+    va_start(args, fmt);
 
     if (out->file) {
-        va_start(args, fmt);
         vfprintf(out->file, fmt, args);
         va_end(args);
         return;
     }
 
     char stack[256];
-    va_start(args, fmt);
     int needed = vsnprintf(stack, sizeof(stack), fmt, args);
     va_end(args);
     if (needed < 0) {
