@@ -2388,6 +2388,47 @@ void test_io(void) {
     remove(path);
 }
 
+void test_update_stream_io(void) {
+    char path[512];
+    TEST(gl_test_make_temp(path, sizeof(path)) == 0, "create a temp file for update streams");
+
+    char src[1024];
+    snprintf(src, sizeof(src), "(defvar us (open \"%s\" \"w\"))", path);
+    TEST(eval_str(src) != NULL, "open the temp file for writing");
+    TEST(eval_str("(write-string \"one\\ntwo\\n\" us)") != NULL, "write two lines");
+    eval_str("(close us)");
+
+    snprintf(src, sizeof(src), "(set us (open \"%s\" \"r+\"))", path);
+    TEST(eval_str(src) != NULL, "reopen the temp file for update");
+    TEST(strcmp(gl_value_get_string(eval_str("(read-line us)")), "one") == 0,
+         "read the first line");
+    TEST(eval_str("(write-string \"XY\" us)") != NULL, "a write after a read succeeds");
+    eval_str("(close us)");
+
+    snprintf(src, sizeof(src), "(set us (open \"%s\" \"r\"))", path);
+    eval_str(src);
+    TEST(strcmp(gl_value_get_string(eval_str("(read-line us)")), "one") == 0,
+         "the first line is intact");
+    TEST(strcmp(gl_value_get_string(eval_str("(read-line us)")), "XYo") == 0,
+         "the write landed right after the first line");
+    eval_str("(close us)");
+
+    // A line with an embedded NUL byte cannot be represented as a string, so it
+    // is an error instead of a silent truncation.
+    FILE *binary = fopen(path, "wb");
+    TEST(binary != NULL, "open the temp file for binary bytes");
+    if (binary != NULL) {
+        fwrite("ab\0cd\n", 1, 6, binary);
+        fclose(binary);
+    }
+    snprintf(src, sizeof(src), "(set us (open \"%s\" \"rb\"))", path);
+    eval_str(src);
+    TEST(eval_str("(read-line us)") == NULL, "a line with a NUL byte is an error");
+    eval_str("(close us)");
+
+    remove(path);
+}
+
 void test_string_escapes(void) {
     TEST(gl_value_get_int(eval_str("(len \"a\\nb\")")) == 3, "newline escape");
     TEST(gl_value_get_int(eval_str("(len \"\\x41\\x42\")")) == 2, "hex escapes");
@@ -2602,6 +2643,7 @@ int main(void) {
     test_defconst();
     test_defvar();
     test_io();
+    test_update_stream_io();
     test_string_escapes();
     test_gc_stress();
     test_call_resolution();

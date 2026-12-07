@@ -1644,6 +1644,17 @@ gl_value_t *gl_load_file(const char *filepath, const char *caller_unit) {
         return NULL;
     }
 
+    // Binary mode reads CRLF verbatim; normalize so a string literal spanning
+    // lines reads the same on every platform.
+    size_t kept = 0;
+    for (size_t i = 0; i < bytesread; ++i) {
+        if (buf[i] == '\r' && i + 1 < bytesread && buf[i + 1] == '\n') {
+            continue;
+        }
+        buf[kept++] = buf[i];
+    }
+    buf[kept] = '\0';
+
     gl_register_source(buf, target_path);
 
     gl_call_stack_push_env(gl_global_env, NULL, "load");
@@ -1971,16 +1982,19 @@ static const char *__gl_file_mode_to_fopen(gl_file_mode_t mode) {
     int can_read = (mode & GL_FILE_READ) != 0;
     int can_write = (mode & GL_FILE_WRITE) != 0;
 
+    // Binary mode on every platform: the CRT's text-mode translation makes the
+    // stream position disagree with the bytes consumed, so a write after a read
+    // lands at the wrong offset. read-line strips CRLF itself.
     if (mode & GL_FILE_APPEND) {
-        return can_read ? "a+" : "a";
+        return can_read ? "a+b" : "ab";
     }
     if (can_read && can_write) {
-        return "r+";
+        return "r+b";
     }
     if (can_write) {
-        return "w";
+        return "wb";
     }
-    return "r";
+    return "rb";
 }
 
 GL_BUILTIN(open) {
@@ -2192,6 +2206,7 @@ GL_BUILTIN(read_line) {
     EXPECT_RVARGS(0, 1);
 
     FILE *stream = stdin;
+    gl_file_mode_t stream_mode = 0;
     if (ARGC == 1) {
         gl_value_t *f_val = NTH_VAL(0);
         EXPECT_FILE(f_val);
@@ -2207,6 +2222,14 @@ GL_BUILTIN(read_line) {
             return NULL;
         }
         stream = f->handle;
+        stream_mode = f->mode;
+    }
+
+    // An update stream needs a positioning call between writing and reading;
+    // without it the read returns stale or empty data.
+    if ((stream_mode & GL_FILE_READ) && (stream_mode & (GL_FILE_WRITE | GL_FILE_APPEND))) {
+        fflush(stream);
+        fseek(stream, 0, SEEK_CUR);
     }
 
     char *line = NULL;
@@ -2216,6 +2239,15 @@ GL_BUILTIN(read_line) {
     if (nread == -1) {
         free(line);
         return gl_value_make_nil(); // EOF
+    }
+
+    // The byte count from getline is dropped by the string conversion, so a
+    // NUL inside the line would silently lose the rest of it.
+    if (strlen(line) != (size_t)nread) {
+        free(line);
+        gl_diagnostic_report_error(
+            gl_make_error(GL_TYPE_ERROR, GL_ERROR, called_at, "Line contains a NUL byte"));
+        return NULL;
     }
 
     // Cutting newline character if present
