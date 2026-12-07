@@ -188,6 +188,48 @@ void test_cyclic_values(void) {
     gl_gc_roots_release(mark);
 }
 
+void test_robustness(void) {
+    // A self-containing value has no tree form, so eval reports it instead of
+    // recursing until the stack is gone.
+    TEST(eval_str("(set robust-v {}) (push robust-v robust-v) (eval robust-v)") == NULL,
+         "eval of a cyclic value reports an error");
+
+    // A long list converts iteratively; the result is then rejected as code.
+    TEST(eval_str("(eval (range 0 5000))") == NULL, "eval of a long list reports an error");
+
+    // write-string checks its argument instead of asserting inside the getter.
+    TEST(eval_str("(write-string nil)") == NULL, "write-string rejects a non-string");
+
+    // A predicate is arbitrary code: it may collect garbage or mutate the
+    // collection being sorted. The elements stay alive either way.
+    TEST(strcmp(gl_value_get_string(eval_str(
+                    "(set robust-s {5 4 3 2 1}) "
+                    "(to-string (sort robust-s (lambda (a b) "
+                    "(if (> (len robust-s) 1) (pop robust-s)) (pragma gc-collect) (< a b))))")),
+                "{1 2 3 4 5}") == 0,
+         "sort survives a predicate that mutates and collects");
+
+    // Marking is iterative, so a deeply nested value survives a collection.
+    size_t mark = gl_gc_root_mark();
+    gl_value_t *deep = gl_value_make_int(0);
+    for (int i = 0; i < 80000; ++i) {
+        deep = gl_value_make_cons_raw(deep, gl_value_make_nil());
+    }
+    gl_gc_push_root(deep);
+    gl_gc_collect();
+
+    // Walk back down: each level wraps the previous value in its car.
+    size_t levels = 0;
+    gl_value_t *cur = deep;
+    while (cur->type == GL_VAL_CONS) {
+        cur = gl_value_get_cons(cur)->car;
+        ++levels;
+    }
+    TEST(levels == 80000 && gl_value_get_int(cur) == 0,
+         "a deeply nested value survives a collection");
+    gl_gc_roots_release(mark);
+}
+
 void test_singletons(void) {
     gl_value_t *nil1 = gl_value_make_nil();
     gl_value_t *nil2 = gl_value_make_nil();
@@ -2211,6 +2253,7 @@ int main(void) {
     test_list_hofs_large();
     test_gensym();
     test_recursion();
+    test_robustness();
     test_malformed_forms();
     test_param_lifetime();
     test_file_name_owned();

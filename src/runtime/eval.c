@@ -355,7 +355,7 @@ static void __gl_owned_ast_destroy(gl_owned_ast_t *owned) {
 // only select one of their sub-expressions are looked through, so a recursion
 // that ends in if/progn runs in constant C stack. Macro expansions continue in
 // tail position; their ASTs are kept in OWNED until the chain finishes.
-static gl_value_t *__gl_eval_tail_impl(gl_ast_node_t *node, gl_owned_ast_t *owned) {
+static gl_value_t *__gl_eval_tail_impl(gl_ast_node_t *node, gl_owned_ast_t *owned, size_t *chain) {
     while (node != NULL) {
         if (node->type != GL_AST_CONS) {
             return gl_eval(node);
@@ -415,7 +415,7 @@ static gl_value_t *__gl_eval_tail_impl(gl_ast_node_t *node, gl_owned_ast_t *owne
         }
 
         if (callee != NULL && callee->type == GL_VAL_MACRO) {
-            if (owned->size >= GL_MAX_MACRO_EXPANSIONS) {
+            if (*chain >= GL_MAX_MACRO_EXPANSIONS) {
                 gl_diagnostic_report_error(gl_make_error(GL_RECURSION_ERROR, GL_ERROR,
                                                          head->location,
                                                          "Maximum macro expansion chain exceeded"));
@@ -433,6 +433,7 @@ static gl_value_t *__gl_eval_tail_impl(gl_ast_node_t *node, gl_owned_ast_t *owne
                 return NULL;
             }
 
+            ++*chain;
             node = expansion;
             continue;
         }
@@ -485,6 +486,10 @@ static gl_value_t *__gl_eval_tail_impl(gl_ast_node_t *node, gl_owned_ast_t *owne
         if (last == NULL) {
             return gl_value_make_nil();
         }
+        // A tail call starts a fresh evaluation, so the macro chain
+        // that led here is finished; otherwise a macro used in a loop
+        // would count every iteration as one endless chain.
+        *chain = 0;
         node = last;
     }
 
@@ -493,7 +498,8 @@ static gl_value_t *__gl_eval_tail_impl(gl_ast_node_t *node, gl_owned_ast_t *owne
 
 static gl_value_t *__gl_eval_tail(gl_ast_node_t *node) {
     gl_owned_ast_t owned = {0};
-    gl_value_t *res = __gl_eval_tail_impl(node, &owned);
+    size_t chain = 0;
+    gl_value_t *res = __gl_eval_tail_impl(node, &owned, &chain);
     __gl_owned_ast_destroy(&owned);
     return res;
 }

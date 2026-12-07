@@ -120,37 +120,72 @@ static const char *__gl_value_type_name(gl_value_t *val) {
 }
 
 // A dotted tail cannot be code: only proper lists convert to an AST list.
-static gl_ast_node_t *__gl_value_to_ast_list(gl_value_t *val, gl_location_t location) {
-    if (val->type == GL_VAL_NIL) {
-        return gl_ast_make_nil(location);
+// Converts a value into syntax. The result is a tree, but a value can nest
+// arbitrarily deep or even contain itself, so the walk is bounded: past the cap
+// it reports an error instead of exhausting the C stack.
+#define GL_MAX_SYNTAX_DEPTH 500
+
+static gl_ast_node_t *__gl_value_to_ast(gl_value_t *val, gl_location_t location, size_t depth);
+
+// A dotted tail cannot be code: only proper lists convert to an AST list.
+// The spine is walked iteratively, because a long list is ordinary data and
+// must not cost one C frame per element.
+static gl_ast_node_t *__gl_value_to_ast_list(gl_value_t *val, gl_location_t location,
+                                             size_t depth) {
+    size_t count = 0;
+    gl_value_t *cur = val;
+    while (cur != NULL && cur->type == GL_VAL_CONS) {
+        ++count;
+        cur = gl_value_get_cons(cur)->cdr;
     }
 
-    if (val->type != GL_VAL_CONS) {
+    if (cur == NULL || cur->type != GL_VAL_NIL) {
         __gl_emit_syntax_value_error(location, "improper list");
         return NULL;
     }
-
-    gl_value_cons_t *cons = gl_value_get_cons(val);
-    gl_ast_node_t *car = gl_value_to_ast(cons->car, location);
-    if (!car) {
-        return NULL;
+    if (count == 0) {
+        return gl_ast_make_nil(location);
     }
 
-    gl_ast_node_t *cdr = __gl_value_to_ast_list(cons->cdr, location);
-    if (!cdr) {
-        gl_ast_destroy(car);
+    gl_value_t **elements = malloc(count * sizeof(gl_value_t *));
+    if (elements == NULL) {
         return NULL;
     }
+    cur = val;
+    for (size_t i = 0; i < count; ++i) {
+        elements[i] = gl_value_get_cons(cur)->car;
+        cur = gl_value_get_cons(cur)->cdr;
+    }
 
-    return gl_ast_make_cons(car, cdr, location);
+    // Built from the tail so each step only prepends.
+    gl_ast_node_t *res = gl_ast_make_nil(location);
+    for (size_t i = count; i > 0; --i) {
+        gl_ast_node_t *car = __gl_value_to_ast(elements[i - 1], location, depth + 1);
+        if (!car) {
+            gl_ast_destroy(res);
+            free(elements);
+            return NULL;
+        }
+        res = gl_ast_make_cons(car, res, location);
+    }
+
+    free(elements);
+    return res;
 }
 
 /** Converts runtime data into syntax for evaluation. */
 gl_ast_node_t *gl_value_to_ast(gl_value_t *val, gl_location_t location) {
+    return __gl_value_to_ast(val, location, 0);
+}
+
+static gl_ast_node_t *__gl_value_to_ast(gl_value_t *val, gl_location_t location, size_t depth) {
     if (val == NULL) {
         return NULL;
     }
-
+    if (depth >= GL_MAX_SYNTAX_DEPTH) {
+        __gl_emit_syntax_value_error(location, "value nested too deeply or cyclic");
+        return NULL;
+    }
     switch (val->type) {
     case GL_VAL_NIL:
         return gl_ast_make_nil(location);
@@ -173,14 +208,14 @@ gl_ast_node_t *gl_value_to_ast(gl_value_t *val, gl_location_t location) {
         return res;
     }
     case GL_VAL_CONS:
-        return __gl_value_to_ast_list(val, location);
+        return __gl_value_to_ast_list(val, location, depth);
     case GL_VAL_ARRAY: {
         gl_value_array_t *arr = gl_value_get_array(val);
         gl_ast_vector_t temp;
         gl_ast_vector_init(&temp, gl_ast_node_destroy_helper);
 
         for (size_t i = 0; i < arr->size; ++i) {
-            gl_ast_node_t *elem = gl_value_to_ast(arr->data[i], location);
+            gl_ast_node_t *elem = __gl_value_to_ast(arr->data[i], location, depth + 1);
             if (!elem) {
                 gl_ast_vector_destroy(&temp);
                 return NULL;
@@ -201,7 +236,8 @@ gl_ast_node_t *gl_value_to_ast(gl_value_t *val, gl_location_t location) {
         gl_ast_vector_init(&res, gl_ast_node_destroy_helper);
 
         for (size_t i = 0; i < vec->size; ++i) {
-            gl_ast_node_t *elem = gl_value_to_ast(*gl_value_vector_at(vec, i), location);
+            gl_ast_node_t *elem =
+                __gl_value_to_ast(*gl_value_vector_at(vec, i), location, depth + 1);
             if (!elem) {
                 gl_ast_vector_destroy(&res);
                 return NULL;

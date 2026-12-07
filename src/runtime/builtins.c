@@ -1116,12 +1116,21 @@ GL_BUILTIN(sort) {
         }
     }
 
+    // The predicate is arbitrary Lisp code: it can allocate or even mutate the
+    // collection being sorted, so the elements are held as temporary roots while
+    // the sort runs instead of relying on the argument array alone.
+    size_t root_mark = gl_gc_root_mark();
+    for (size_t i = 0; i < size; ++i) {
+        gl_gc_push_root(data[i]);
+    }
+
     gl_sort_ctx_t ctx = {
         .predicate = predicate,
         .location = NTH_LOC(ARGC == 2 ? 1 : 0),
         .failed = 0,
     };
     __gl_sort_range(&ctx, data, tmp, 0, size);
+    gl_gc_roots_release(root_mark);
     free(tmp);
 
     if (ctx.failed) {
@@ -2015,6 +2024,7 @@ GL_BUILTIN(write_str) {
     EXPECT_RVARGS(1, 2);
 
     gl_value_t *str = NTH_VAL(0);
+    EXPECT_STRING(str);
 
     FILE *dest = stdout;
 

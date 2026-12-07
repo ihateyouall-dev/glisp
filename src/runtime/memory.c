@@ -74,49 +74,58 @@ void gl_register_value(gl_value_t *val) {
     ++gl_memory_heap->allocated;
 }
 
-static void __gl_trace_env_raw(gl_env_t *raw);
-static void __gl_trace_environment(gl_value_t *env);
-static void __gl_trace_hashmap(gl_value_hashmap_t *map);
+// Marking uses an explicit worklist instead of the C stack: a deeply nested
+// value (a list inside a list inside ...) would otherwise recurse once per
+// level and overflow the stack on a value the language can build.
+typedef struct {
+    gl_value_t **items;
+    size_t size;
+    size_t capacity;
+} gl_mark_stack_t;
 
-// Marks a value and recursively traces its payload.
-static void __gl_trace_value(gl_value_t *val) {
+static void __gl_trace_value(gl_mark_stack_t *stack, gl_value_t *val);
+static void __gl_trace_env_raw(gl_mark_stack_t *stack, gl_env_t *raw);
+static void __gl_trace_environment(gl_mark_stack_t *stack, gl_value_t *env);
+static void __gl_trace_hashmap(gl_mark_stack_t *stack, gl_value_hashmap_t *map);
+
+// Queues VAL for the drain loop and marks it now, so a value reachable by two
+// paths is queued once. Returns zero when the queue cannot grow.
+static int __gl_mark_push(gl_mark_stack_t *stack, gl_value_t *val) {
     if (val == NULL || val == gl_nil || val == gl_t || val->gc_marked) {
-        return;
+        return 1;
     }
 
-    if (val->type == GL_VAL_ENV) {
-        __gl_trace_environment(val);
-        return;
-    }
-
-    if (val->type == GL_VAL_CONS) {
-        // Walk the spine iteratively: long flat lists must not recurse once per
-        // cell. Each car may still recurse into nested structures.
-        gl_value_t *cur = val;
-        while (cur != NULL && cur->type == GL_VAL_CONS) {
-            cur->gc_marked = 1;
-            gl_value_cons_t *cons = cur->val;
-            if (cons == NULL) {
-                break;
-            }
-            __gl_trace_value(cons->car);
-            cur = cons->cdr;
-            if (cur != NULL && cur->gc_marked) {
-                return;
-            }
+    if (stack->size == stack->capacity) {
+        size_t capacity = stack->capacity == 0 ? 64 : stack->capacity * 2;
+        gl_value_t **grown = realloc(stack->items, capacity * sizeof(gl_value_t *));
+        if (grown == NULL) {
+            return 0;
         }
-        __gl_trace_value(cur);
-        return;
+        stack->items = grown;
+        stack->capacity = capacity;
     }
 
     val->gc_marked = 1;
+    stack->items[stack->size++] = val;
+    return 1;
+}
 
+// Walks one armed value's payload, queueing its children.
+static void __gl_trace_children(gl_mark_stack_t *stack, gl_value_t *val) {
     switch (val->type) {
+    case GL_VAL_CONS: {
+        gl_value_cons_t *cons = val->val;
+        if (cons) {
+            __gl_trace_value(stack, cons->car);
+            __gl_trace_value(stack, cons->cdr);
+        }
+        break;
+    }
     case GL_VAL_FUNCTION:
     case GL_VAL_MACRO: {
         gl_function_t *func = val->val;
         if (func && func->closure) {
-            __gl_trace_value(func->closure);
+            __gl_trace_value(stack, func->closure);
         }
         break;
     }
@@ -124,7 +133,7 @@ static void __gl_trace_value(gl_value_t *val) {
         gl_value_array_t *arr = val->val;
         if (arr && arr->data) {
             for (size_t i = 0; i < arr->size; ++i) {
-                __gl_trace_value(arr->data[i]);
+                __gl_trace_value(stack, arr->data[i]);
             }
         }
         break;
@@ -133,13 +142,13 @@ static void __gl_trace_value(gl_value_t *val) {
         gl_value_vector_t *vec = val->val;
         if (vec && vec->data) {
             for (size_t i = 0; i < vec->size; ++i) {
-                __gl_trace_value(*gl_value_vector_at(vec, i));
+                __gl_trace_value(stack, *gl_value_vector_at(vec, i));
             }
         }
         break;
     }
     case GL_VAL_HASHMAP: {
-        __gl_trace_hashmap(val->val);
+        __gl_trace_hashmap(stack, val->val);
         break;
     }
     default:
@@ -147,7 +156,33 @@ static void __gl_trace_value(gl_value_t *val) {
     }
 }
 
-static void __gl_trace_hashmap(gl_value_hashmap_t *map) {
+// Marks VAL and queues its payload. Environments are traced on the spot: a
+// parent chain follows lexical nesting, which the evaluator already bounds.
+static void __gl_trace_value(gl_mark_stack_t *stack, gl_value_t *val) {
+    if (val == NULL || val == gl_nil || val == gl_t || val->gc_marked) {
+        return;
+    }
+
+    if (val->type == GL_VAL_ENV) {
+        __gl_trace_environment(stack, val);
+        return;
+    }
+
+    if (!__gl_mark_push(stack, val)) {
+        // Out of memory: fall back to walking the payload right away.
+        __gl_trace_children(stack, val);
+    }
+}
+
+// Processes queued values until the queue is empty.
+static void __gl_mark_drain(gl_mark_stack_t *stack) {
+    while (stack->size > 0) {
+        gl_value_t *val = stack->items[--stack->size];
+        __gl_trace_children(stack, val);
+    }
+}
+
+static void __gl_trace_hashmap(gl_mark_stack_t *stack, gl_value_hashmap_t *map) {
     if (map == NULL || map->buckets == NULL) {
         return;
     }
@@ -157,13 +192,13 @@ static void __gl_trace_hashmap(gl_value_hashmap_t *map) {
         for (size_t j = 0; j < bucket->size; ++j) {
             gl_value_hashmapEntry_t *entry = gl_value_hashmapBucket_at(bucket, j);
             if (entry && entry->value) {
-                __gl_trace_value(entry->value);
+                __gl_trace_value(stack, entry->value);
             }
         }
     }
 }
 
-static void __gl_trace_value_table(gl_value_table_t *table) {
+static void __gl_trace_value_table(gl_mark_stack_t *stack, gl_value_table_t *table) {
     if (table == NULL || table->buckets == NULL) {
         return;
     }
@@ -173,44 +208,44 @@ static void __gl_trace_value_table(gl_value_table_t *table) {
         for (size_t j = 0; j < bucket->size; ++j) {
             gl_value_tableEntry_t *val = gl_value_tableBucket_at(bucket, j);
             if (val && val->value) {
-                __gl_trace_value(val->value);
+                __gl_trace_value(stack, val->value);
             }
             ++count;
         }
     }
 }
 
-static void __gl_trace_env_raw(gl_env_t *raw) {
+static void __gl_trace_env_raw(gl_mark_stack_t *stack, gl_env_t *raw) {
     if (raw == NULL) {
         return;
     }
     if (raw->variables) {
-        __gl_trace_value_table(raw->variables);
+        __gl_trace_value_table(stack, raw->variables);
     }
     if (raw->functions) {
-        __gl_trace_value_table(raw->functions);
+        __gl_trace_value_table(stack, raw->functions);
     }
     if (raw->constants) {
-        __gl_trace_value_table(raw->constants);
+        __gl_trace_value_table(stack, raw->constants);
     }
     for (size_t i = 0; i < raw->param_count; ++i) {
-        __gl_trace_value(raw->params[i].value);
+        __gl_trace_value(stack, raw->params[i].value);
     }
     // The frame borrows the parameter names from this value, so it must stay
     // alive as long as the frame does.
-    __gl_trace_value(raw->param_owner);
+    __gl_trace_value(stack, raw->param_owner);
 
     if (raw->parent != NULL) {
-        __gl_trace_environment(raw->parent);
+        __gl_trace_environment(stack, raw->parent);
     }
 }
 
-static void __gl_trace_environment(gl_value_t *env) {
+static void __gl_trace_environment(gl_mark_stack_t *stack, gl_value_t *env) {
     if (env == NULL || env->gc_marked) {
         return;
     }
     env->gc_marked = 1;
-    __gl_trace_env_raw(env->val);
+    __gl_trace_env_raw(stack, env->val);
 }
 
 // Mark-and-sweep: clear marks, trace roots, then free unmarked nodes.
@@ -225,20 +260,25 @@ void gl_gc_collect(void) {
         current = current->next_in_heap;
     }
 
-    __gl_trace_environment(gl_global_env);
+    gl_mark_stack_t stack = {0};
+
+    __gl_trace_environment(&stack, gl_global_env);
 
     if (gl_call_stack_initialized && gl_call_stack.size > 0) {
         for (size_t i = 0; i < gl_call_stack.size; ++i) {
             gl_call_frame_t *frame = __gl_call_stack_at(&gl_call_stack, i);
             if (frame && frame->env) {
-                __gl_trace_environment(frame->env);
+                __gl_trace_environment(&stack, frame->env);
             }
         }
     }
 
     for (size_t i = 0; i < gl_temp_roots.size; ++i) {
-        __gl_trace_value(gl_temp_roots.data[i]);
+        __gl_trace_value(&stack, gl_temp_roots.data[i]);
     }
+
+    __gl_mark_drain(&stack);
+    free(stack.items);
 
     current = gl_memory_heap->head;
     gl_value_t *prev = NULL;
