@@ -88,6 +88,24 @@ static gl_value_t *eval_expr(const char *src) {
     return res;
 }
 
+// Prints VAL into a temporary file and returns the text, which is how the
+// printer's output can be checked without touching stdout.
+static char *capture_fprint(gl_value_t *val) {
+    FILE *file = tmpfile();
+    if (file == NULL) {
+        return NULL;
+    }
+    gl_value_fprint(file, val);
+
+    long size = ftell(file);
+    rewind(file);
+    char *text = malloc((size_t)size + 1);
+    size_t read = fread(text, 1, (size_t)size, file);
+    text[read] = '\0';
+    fclose(file);
+    return text;
+}
+
 void test_value_copy(void) {
     gl_value_t *val = gl_value_make_int(42);
     gl_value_t *copy = gl_value_copy(val);
@@ -97,6 +115,77 @@ void test_value_copy(void) {
 
     TEST(val->type == copy->type, "Copy has same value type");
     TEST((*(int64_t *)val->val) == (*(int64_t *)copy->val), "Copy has same value");
+}
+
+// Values held only in C locals are invisible to the collector, so anything kept
+// across an allocation is pushed as a temporary root.
+void test_cyclic_values(void) {
+    size_t mark = gl_gc_root_mark();
+
+    gl_value_t *vec = gl_value_make_vector();
+    gl_gc_push_root(vec);
+    gl_value_vector_push_back(gl_value_get_vector(vec), vec);
+
+    char *text = capture_fprint(vec);
+    TEST(text != NULL && strcmp(text, "{#<cycle>}") == 0,
+         "a vector containing itself prints a marker");
+    free(text);
+
+    TEST(gl_value_compare(vec, vec) == 0, "a cyclic value equals itself");
+
+    gl_value_t *vec_copy = gl_value_copy(vec);
+    gl_gc_push_root(vec_copy);
+    gl_value_vector_t *copied = gl_value_get_vector(vec_copy);
+    TEST(copied->size == 1, "the copy keeps the element");
+    TEST(*gl_value_vector_at(copied, 0) == vec_copy, "the copy is cyclic itself, not truncated");
+
+    gl_value_vector_push_back(copied, gl_value_make_int(1));
+    TEST(gl_value_get_vector(vec)->size == 1, "mutating the copy leaves the original alone");
+
+    gl_gc_roots_release(mark);
+
+    // A mutual cycle between two vectors.
+    mark = gl_gc_root_mark();
+    gl_value_t *left = gl_value_make_vector();
+    gl_gc_push_root(left);
+    gl_value_t *right = gl_value_make_vector();
+    gl_gc_push_root(right);
+    gl_value_vector_push_back(gl_value_get_vector(left), right);
+    gl_value_vector_push_back(gl_value_get_vector(right), left);
+    text = capture_fprint(left);
+    TEST(text != NULL && strcmp(text, "{{#<cycle>}}") == 0, "a mutual cycle prints a marker");
+    free(text);
+    gl_gc_roots_release(mark);
+
+    // A hash map holding itself.
+    mark = gl_gc_root_mark();
+    gl_value_t *map = gl_value_make_hashmap();
+    gl_gc_push_root(map);
+    gl_value_hashmap_insert(gl_value_get_hashmap(map), "self", map);
+    gl_value_t *map_copy = gl_value_copy(map);
+    gl_gc_push_root(map_copy);
+    TEST(*gl_value_hashmap_get(gl_value_get_hashmap(map_copy), "self") == map_copy,
+         "a copied map is cyclic itself");
+    gl_gc_roots_release(mark);
+
+    // Deep but acyclic data: the walks are capped, so they must not overflow
+    // the stack, and equality works well below its own cap.
+    mark = gl_gc_root_mark();
+    gl_value_t *deep = gl_value_make_int(1);
+    gl_gc_push_root(deep);
+    gl_value_t *deep2 = gl_value_make_int(1);
+    gl_gc_push_root(deep2);
+    for (int i = 0; i < 600; ++i) {
+        deep = gl_value_make_cons_raw(deep, gl_value_make_nil());
+        gl_gc_push_root(deep);
+        deep2 = gl_value_make_cons_raw(deep2, gl_value_make_nil());
+        gl_gc_push_root(deep2);
+    }
+    text = capture_fprint(deep);
+    TEST(text != NULL, "a deep value prints without overflowing");
+    free(text);
+    TEST(gl_value_compare(deep, deep2) == 0, "deep values compare equal");
+    gl_gc_roots_release(mark);
 }
 
 void test_singletons(void) {
@@ -2057,6 +2146,7 @@ int main(void) {
     gl_test_chdir(GLISP_SOURCE_DIR);
 #endif
     test_derived_envs();
+    test_cyclic_values();
     test_value_copy();
     test_singletons();
 
