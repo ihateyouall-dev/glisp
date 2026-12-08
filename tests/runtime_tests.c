@@ -353,6 +353,17 @@ void test_second_audit_fixes(void) {
     eval_str("(defun opt-f (&optional (opt-x (opt-boom))) 1)");
     TEST(eval_str("(opt-f)") == NULL, "a failing optional default is an error");
     TEST(gl_value_get_int(eval_str("(opt-f 7)")) == 1, "an optional default is skipped when given");
+    // The failure propagates through the enclosing form instead of yielding a value.
+    TEST(eval_str("(progn (opt-f) 99)") == NULL, "a failing optional default aborts the caller");
+    eval_str("(defun opt-r (&optional (opt-x (opt-boom)) &rest opt-r) 1)");
+    TEST(eval_str("(opt-r)") == NULL, "a failing optional default before &rest is an error");
+    eval_str("(defun opt-2 (opt-a &optional (opt-b 1) (opt-c (opt-boom))) 1)");
+    TEST(eval_str("(opt-2 1 2)") == NULL, "a failing later optional default is an error");
+    // Defaults see earlier parameters, and a tail call still propagates the error.
+    eval_str("(defun opt-e (opt-a &optional (opt-b (+ opt-a 1)) (opt-c (* opt-b 2))) opt-c)");
+    TEST(gl_value_get_int(eval_str("(opt-e 5)")) == 12, "optional defaults see earlier parameters");
+    eval_str("(defun opt-t () (opt-f))");
+    TEST(eval_str("(opt-t)") == NULL, "a failing optional default in a tail call is an error");
 
     // for walks a snapshot: a body that grows or shrinks the collection neither
     // loops forever nor skips elements.
@@ -1430,6 +1441,10 @@ void test_list_helpers(void) {
          "zip first of the first pair");
     TEST(gl_value_get_int(eval_str("(car (cdr (car (zip (list 1 2) (list 3 4)))))")) == 3,
          "zip second of the first pair");
+    TEST(gl_value_get_int(eval_str("(len (zip (vector 1 2 3) (array 4 5)))")) == 2,
+         "zip accepts a vector and an array");
+    TEST(gl_value_get_int(eval_str("(car (cdr (car (cdr (zip (list 1 2) (vector 7 8))))))")) == 8,
+         "zip mixes a list with a vector");
 
     TEST(gl_value_get_int(eval_str("(len (flatten (list 1 (list 2 (list 3 4)) 5)))")) == 5,
          "flatten nested lists");
@@ -1858,6 +1873,15 @@ void test_stdlib(void) {
          "filter on array");
     TEST(gl_value_get_bool(eval_str("(= (filter odd? {1 2 3 4 5 6}) {1 3 5})")) == 1,
          "filter on vector");
+    TEST(gl_value_get_bool(eval_str(
+             "(= (map (lambda (c) (string-append c c)) \"ab\") (list \"aa\" \"bb\"))")) == 1,
+         "map on string yields a list");
+    TEST(gl_value_get_bool(
+             eval_str("(= (filter (lambda (c) (not (= c \"b\"))) \"abcb\") \"ac\")")) == 1,
+         "filter on string yields a string");
+    TEST(eval_str("(map 1+ (hash))") == NULL, "map on a hash map is a type error");
+    TEST(eval_str("(filter even? (hash))") == NULL, "filter on a hash map is a type error");
+    TEST(eval_str("(map 1+ 42)") == NULL, "map on an integer is a type error");
 
     // reduce
     TEST(gl_value_get_int(eval_str("(reduce + (list 1 2 3 4) 0)")) == 10, "reduce + on list");
@@ -2605,6 +2629,36 @@ void test_file_name_owned(void) {
     remove(path);
 }
 
+// Builds "<open>0 1 ... n-1<close>" wrapped in (length ...).
+static char *__big_literal_src(const char *open, const char *close, size_t n) {
+    size_t cap = n * 8 + 64;
+    char *src = malloc(cap);
+    size_t len = (size_t)snprintf(src, cap, "(length %s", open);
+    for (size_t i = 0; i < n; ++i) {
+        len += (size_t)snprintf(src + len, cap - len, "%zu ", i % 1000);
+    }
+    snprintf(src + len, cap - len, "%s)", close);
+    return src;
+}
+
+void test_large_literals(void) {
+    // Large literals allocate far past the GC threshold while being converted;
+    // partially built lists/arrays must stay rooted and never hold NULL.
+    const size_t n = 200000;
+    const char *opens[] = {"(quote (", "[", "{"};
+    const char *closes[] = {"))", "]", "}"};
+    const char *names[] = {"long quoted list converts", "large array literal converts",
+                           "large vector literal converts"};
+    for (int k = 0; k < 3; ++k) {
+        char *src = __big_literal_src(opens[k], closes[k], n);
+        gl_value_t *res = eval_str(src);
+        TEST(res != NULL && gl_value_get_int(res) == (long long)n, names[k]);
+        free(src);
+    }
+    gl_value_t *nested = eval_str("(length (quote ([1 2] {3 4} (5 6))))");
+    TEST(nested != NULL && gl_value_get_int(nested) == 3, "quoted list of collections converts");
+}
+
 int main(void) {
 #ifdef GLISP_SOURCE_DIR
     gl_test_chdir(GLISP_SOURCE_DIR);
@@ -2617,6 +2671,7 @@ int main(void) {
     gl_init_global_env();
     gl_load_stdlib();
     test_array_and_vector_eval();
+    test_large_literals();
     test_array_vector_predicates();
     test_array_vector_constructors();
     test_array_vector_operations();

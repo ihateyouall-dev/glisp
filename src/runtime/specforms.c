@@ -543,8 +543,8 @@ static int __gl_qq_items_push(gl_qq_items_t *items, gl_value_t *value) {
     return 1;
 }
 
-static gl_value_t *__gl_qq_build_list(const gl_qq_items_t *items) {
-    gl_value_t *res = gl_value_make_nil();
+static gl_value_t *__gl_qq_build_list(const gl_qq_items_t *items, gl_value_t *tail) {
+    gl_value_t *res = tail != NULL ? tail : gl_value_make_nil();
     for (size_t i = items->size; i > 0; --i) {
         res = gl_value_make_cons_raw(items->data[i - 1], res);
     }
@@ -625,8 +625,30 @@ static gl_value_t *__gl_qq_list(gl_ast_node_t *node, size_t depth) {
     size_t root_mark = gl_gc_root_mark();
     gl_qq_items_t items = {0};
     gl_ast_node_t *cur = node;
+    gl_value_t *tail = NULL;
 
     while (cur != NULL && cur->type == GL_AST_CONS) {
+        // A dotted unquote tail: `(a . ,b) reads as (a unquote b), so the
+        // remaining cells are the (unquote b) form itself, not elements.
+        if (depth == 1 && cur != node && __gl_qq_is_named(cur, "unquote")) {
+            gl_ast_node_t *arg = NULL;
+            if (!__gl_qq_unary(cur, &arg)) {
+                __emit_syntax_error(cur->location, "unquote requires one argument");
+                gl_gc_roots_release(root_mark);
+                free(items.data);
+                return NULL;
+            }
+            tail = gl_eval(arg);
+            if (tail == NULL) {
+                gl_gc_roots_release(root_mark);
+                free(items.data);
+                return NULL;
+            }
+            gl_gc_push_root(tail);
+            cur = NULL;
+            break;
+        }
+
         gl_ast_node_t *elem = cur->value.cons.car;
         if (elem == NULL) {
             __emit_syntax_error(cur->location, "Malformed quasiquote list");
@@ -663,13 +685,17 @@ static gl_value_t *__gl_qq_list(gl_ast_node_t *node, size_t depth) {
     }
 
     if (cur != NULL && cur->type != GL_AST_NIL) {
-        __emit_syntax_error(cur->location, "Cannot quasiquote an improper list");
-        gl_gc_roots_release(root_mark);
-        free(items.data);
-        return NULL;
+        // A dotted atom tail such as `(a . b) is copied like any element.
+        tail = __gl_qq(cur, depth);
+        if (tail == NULL) {
+            gl_gc_roots_release(root_mark);
+            free(items.data);
+            return NULL;
+        }
+        gl_gc_push_root(tail);
     }
 
-    gl_value_t *res = __gl_qq_build_list(&items);
+    gl_value_t *res = __gl_qq_build_list(&items, tail);
     gl_gc_roots_release(root_mark);
     free(items.data);
     return res;

@@ -22,3 +22,7 @@ add_test(NAME runtime_tests COMMAND runtime_tests)
 set_tests_properties(runtime_tests PROPERTIES WORKING_DIRECTORY
                                               "${CMAKE_SOURCE_DIR}")
 add_test(NAME ansi_tests COMMAND ansi_tests)
+add_test(NAME gc_stress COMMAND glisp
+                                ${CMAKE_CURRENT_SOURCE_DIR}/gc_stress.lisp)
+set_tests_properties(gc_stress PROPERTIES TIMEOUT 300 PASS_REGULAR_EXPRESSION
+                                          "gc_stress ok")
