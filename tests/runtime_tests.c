@@ -444,6 +444,166 @@ void test_second_audit_fixes(void) {
     TEST(1, "GC traces a deep environment chain iteratively");
 }
 
+void test_math_audit_fixes(void) {
+    // Inverse hyperbolic functions stay accurate for integer, huge and tiny
+    // arguments instead of dividing integers or cancelling.
+    TEST(gl_value_get_bool(eval_str("(approx= (acoth -2) -0.5493061443340548)")) == 1,
+         "acoth of an integer");
+    TEST(gl_value_get_bool(eval_str("(approx= (acsch 100) 0.009999833334166664)")) == 1,
+         "acsch of an integer");
+    TEST(gl_value_get_bool(eval_str("(> (acoth (pow 10.0 300)) 0.0)")) == 1,
+         "acoth of a huge number does not round to zero");
+    TEST(gl_value_get_bool(eval_str("(= (acoth (/ 1.0 0.0)) 0.0)")) == 1, "acoth of infinity");
+    TEST(gl_value_get_bool(eval_str("(= (asinh 0.00000000000000000001) 0.00000000000000000001)")) ==
+             1,
+         "asinh of a tiny number keeps its digits");
+    TEST(gl_value_get_bool(eval_str("(= (atanh 0.00000000000000000001) 0.00000000000000000001)")) ==
+             1,
+         "atanh of a tiny number keeps its digits");
+    // 1e100 is representable even where long double is double, and the huge
+    // branch computes log(2x) there.
+    TEST(gl_value_get_bool(eval_str("(approx= (acosh (pow 10.0 100)) 230.95165647996452)")) == 1,
+         "acosh does not overflow for a huge argument");
+    TEST(gl_value_get_bool(eval_str("(approx= (asinh (pow 10.0 100)) 230.95165647996452)")) == 1,
+         "asinh does not overflow for a huge argument");
+
+    TEST(gl_value_get_bool(eval_str("(= (rem 5.0 (/ 1.0 0.0)) 5.0)")) == 1,
+         "rem with an infinite divisor");
+    TEST(gl_value_get_bool(eval_str("(= (mod 5.0 (/ 1.0 0.0)) 5.0)")) == 1,
+         "mod with an infinite divisor");
+    TEST(gl_value_get_bool(eval_str("(= (coth (/ 1.0 0.0)) 1.0)")) == 1, "coth of infinity");
+    TEST(gl_value_get_bool(
+             eval_str("(= (hypot (/ 1.0 0.0) (/ 0.0 0.0)) (hypot (/ 0.0 0.0) (/ 1.0 0.0)))")) == 1,
+         "hypot of an infinity and NaN does not depend on the order");
+    TEST(gl_value_get_bool(eval_str("(= (/ 1.0 (abs -0.0)) (/ 1.0 0.0))")) == 1,
+         "abs drops the sign of negative zero");
+    TEST(gl_value_get_bool(eval_str("(= (/ 1.0 (abs -5.5)) (/ 1.0 5.5))")) == 1,
+         "abs of a negative float");
+    TEST(gl_value_get_bool(eval_str("(approx= (string->number (string-repeat \"9\" 5000)) 1.0)")) ==
+             0,
+         "a huge integer is not approximately one");
+    TEST(gl_value_get_bool(eval_str("(approx= 1 1)")) == 1, "approx= still accepts equal values");
+
+    // Callables and non-finite floats print as something meaningful.
+    TEST(strcmp(gl_value_get_string(eval_str("(to-string car)")), "#<builtin>") == 0,
+         "a builtin prints with a tag");
+    TEST(strcmp(gl_value_get_string(eval_str("(to-string if)")), "#<special-form>") == 0,
+         "a special form prints with a tag");
+    TEST(gl_value_get_bool(
+             eval_str("(string-starts-with? (to-string (lambda (x) x)) \"#<function\")")) == 1,
+         "a function prints with a tag");
+    TEST(strcmp(gl_value_get_string(eval_str("(to-string (/ 1.0 0.0))")), "inf") == 0,
+         "an infinity prints without a fractional suffix");
+    TEST(gl_value_get_bool(eval_str("(not (string-ends-with? (to-string (/ 0.0 0.0)) \".0\"))")) ==
+             1,
+         "NaN prints without a fractional suffix");
+}
+
+void test_batch_audit_fixes(void) {
+    // An improper list flattens its tail as an atom instead of failing.
+    TEST(gl_value_compare(eval_str("(flatten (cons 1 2))"), eval_str("(list 1 2)")) == 0,
+         "flatten keeps an improper tail");
+    TEST(eval_str("(flatten (list 1 (list 2 3) 4))")->type == GL_VAL_CONS,
+         "flatten still descends into nested lists");
+
+    // A macro used in tail position must not retain its expansions: the loop
+    // still returns the right value while running in bounded memory.
+    eval_str("(defmacro tailstep (n acc) `(tail-loop ,n ,acc))");
+    eval_str("(defun tail-loop (n acc) (if (= n 0) acc (tailstep (- n 1) (+ acc 1))))");
+    TEST(gl_value_get_int(eval_str("(tail-loop 20000 0)")) == 20000,
+         "a macro in a tail loop still counts correctly");
+
+    // Exact integers compare with floats without rounding.
+    TEST(gl_value_get_bool(eval_str(
+             "(= 1267650600228229401496703205377 1267650600228229401496703205376.0)")) == 0,
+         "a bignum is not equal to the float it rounds to");
+    TEST(gl_value_get_bool(eval_str(
+             "(< 1267650600228229401496703205376.0 1267650600228229401496703205377)")) == 1,
+         "a bignum sorts after the float below it");
+    TEST(gl_value_get_bool(eval_str("(= 9007199254740993 9007199254740992.0)")) == 0,
+         "an int is not equal to the float it rounds to");
+    TEST(gl_value_get_bool(eval_str("(= (/ 1.0 0.0) 100000000000000000000)")) == 0,
+         "a finite integer is not equal to an infinity");
+    TEST(gl_value_get_bool(eval_str("(= 1 1.0)")) == 1, "an int still equals its float");
+    TEST(gl_value_get_bool(eval_str("(< -2 -1.5)")) == 1, "negative int and float compare");
+
+    // Anonymous functions are distinguished by identity and opaque values get
+    // a stable order, so a comparison is antisymmetric.
+    TEST(gl_value_get_bool(eval_str("(= (lambda (x) x) (lambda (x) x))")) == 0,
+         "distinct anonymous lambdas are not equal");
+    TEST(gl_value_get_bool(eval_str("(let ((a (hash)) (b (hash))) (not (= (< a b) (< b a))))")) ==
+             1,
+         "map order is antisymmetric");
+    TEST(gl_value_get_bool(eval_str(
+             "(not (= (< (typeof 1) (typeof \"s\")) (< (typeof \"s\") (typeof 1))))")) == 1,
+         "typeid order is antisymmetric");
+    TEST(gl_value_get_bool(eval_str("(let ((f (lambda (x) x)) (g (lambda (y) y))) "
+                                    "(not (= (< f g) (< g f))))")) == 1,
+         "function order is antisymmetric");
+
+    // Improper lists are rejected instead of silently losing their tail.
+    TEST(eval_str("(sort (cons 3 2))") == NULL, "sort rejects an improper list");
+    TEST(eval_str("(apply + (cons 1 2))") == NULL, "apply rejects an improper list");
+
+    // hash-copy returns an independent map, like every Lisp call does.
+    eval_str("(defvar hc (hash))");
+    eval_str("(hash-set hc \"a\" (vector 1))");
+    eval_str("(defvar hc2 (hash-copy hc))");
+    eval_str("(push (hash-get hc2 \"a\") 2)");
+    TEST(gl_value_get_int(eval_str("(len (hash-get hc \"a\"))")) == 1,
+         "hash-copy does not share the values");
+
+    // A trailing dot is not a float, matching string->number.
+    TEST(eval_str("(read \"1.\")")->type == GL_VAL_SYMBOL, "a trailing dot does not make a float");
+    TEST(eval_str("(string->number \"1.\")")->type == GL_VAL_NIL,
+         "string->number rejects a trailing dot");
+
+    // Underflow to a subnormal is not an overflow error.
+    char subnormal[5000];
+    size_t at = 0;
+    subnormal[at++] = '0';
+    subnormal[at++] = '.';
+    for (size_t i = 0; i < 4931; ++i) {
+        subnormal[at++] = '0';
+    }
+    subnormal[at++] = '1';
+    subnormal[at] = '\0';
+    char subnormal_src[5200];
+    snprintf(subnormal_src, sizeof(subnormal_src), "(> %s 0.0)", subnormal);
+    TEST(eval_str(subnormal_src) != NULL, "a subnormal float literal parses");
+}
+
+void test_gc_stress_roots(void) {
+    // A collection inside a callback must not free values the runtime holds
+    // only in C locals.
+    gl_value_t *got = eval_str("(sort (list 3 1 2) (lambda (a b) (pragma gc-collect) (< a b)))");
+    TEST(got != NULL && gl_value_compare(got, eval_str("(list 1 2 3)")) == 0,
+         "sort survives a collection in its comparator");
+    got = eval_str("(map (lambda (x) (pragma gc-collect) (* x 2)) (list 1 2 3))");
+    TEST(got != NULL && gl_value_compare(got, eval_str("(list 2 4 6)")) == 0,
+         "map survives a collection in its callback");
+    got = eval_str("(filter (lambda (x) (pragma gc-collect) (> x 1)) (list 1 2 3))");
+    TEST(got != NULL && gl_value_compare(got, eval_str("(list 2 3)")) == 0,
+         "filter survives a collection in its predicate");
+    got = eval_str("(let ((a (progn (pragma gc-collect) (list 1 2))) "
+                   "(b (progn (pragma gc-collect) (list 3)))) (append a b))");
+    TEST(got != NULL && gl_value_compare(got, eval_str("(list 1 2 3)")) == 0,
+         "let survives a collection between initializers");
+
+    eval_str("(defmacro gc-macro (x) (pragma gc-collect) x)");
+    TEST(gl_value_get_int(eval_str("(gc-macro 42)")) == 42,
+         "a macro survives a collection while expanding");
+
+    eval_str("(defun gc-opt (&optional (x (progn (pragma gc-collect) 7))) x)");
+    TEST(gl_value_get_int(eval_str("(gc-opt)")) == 7, "an optional default survives a collection");
+
+    TEST(eval_str("(for (x (list 1 2 3)) (pragma gc-collect))")->type == GL_VAL_NIL,
+         "for survives a collection in its body");
+    eval_str("(defvar gc-atl (list 1))");
+    TEST(gl_value_compare(eval_str("(add-to-list gc-atl 2)"), eval_str("(list 2 1)")) == 0,
+         "add-to-list survives a collection");
+}
+
 void test_singletons(void) {
     gl_value_t *nil1 = gl_value_make_nil();
     gl_value_t *nil2 = gl_value_make_nil();
@@ -2254,6 +2414,47 @@ void test_io(void) {
     remove(path);
 }
 
+void test_update_stream_io(void) {
+    char path[512];
+    TEST(gl_test_make_temp(path, sizeof(path)) == 0, "create a temp file for update streams");
+
+    char src[1024];
+    snprintf(src, sizeof(src), "(defvar us (open \"%s\" \"w\"))", path);
+    TEST(eval_str(src) != NULL, "open the temp file for writing");
+    TEST(eval_str("(write-string \"one\\ntwo\\n\" us)") != NULL, "write two lines");
+    eval_str("(close us)");
+
+    snprintf(src, sizeof(src), "(set us (open \"%s\" \"r+\"))", path);
+    TEST(eval_str(src) != NULL, "reopen the temp file for update");
+    TEST(strcmp(gl_value_get_string(eval_str("(read-line us)")), "one") == 0,
+         "read the first line");
+    TEST(eval_str("(write-string \"XY\" us)") != NULL, "a write after a read succeeds");
+    eval_str("(close us)");
+
+    snprintf(src, sizeof(src), "(set us (open \"%s\" \"r\"))", path);
+    eval_str(src);
+    TEST(strcmp(gl_value_get_string(eval_str("(read-line us)")), "one") == 0,
+         "the first line is intact");
+    TEST(strcmp(gl_value_get_string(eval_str("(read-line us)")), "XYo") == 0,
+         "the write landed right after the first line");
+    eval_str("(close us)");
+
+    // A line with an embedded NUL byte cannot be represented as a string, so it
+    // is an error instead of a silent truncation.
+    FILE *binary = fopen(path, "wb");
+    TEST(binary != NULL, "open the temp file for binary bytes");
+    if (binary != NULL) {
+        fwrite("ab\0cd\n", 1, 6, binary);
+        fclose(binary);
+    }
+    snprintf(src, sizeof(src), "(set us (open \"%s\" \"rb\"))", path);
+    eval_str(src);
+    TEST(eval_str("(read-line us)") == NULL, "a line with a NUL byte is an error");
+    eval_str("(close us)");
+
+    remove(path);
+}
+
 void test_string_escapes(void) {
     TEST(gl_value_get_int(eval_str("(len \"a\\nb\")")) == 3, "newline escape");
     TEST(gl_value_get_int(eval_str("(len \"\\x41\\x42\")")) == 2, "hex escapes");
@@ -2468,6 +2669,7 @@ int main(void) {
     test_defconst();
     test_defvar();
     test_io();
+    test_update_stream_io();
     test_string_escapes();
     test_gc_stress();
     test_call_resolution();
@@ -2477,6 +2679,9 @@ int main(void) {
     test_parallel_let();
     test_long_double_math();
     test_second_audit_fixes();
+    test_math_audit_fixes();
+    test_batch_audit_fixes();
+    test_gc_stress_roots();
     test_audit_fixes();
     test_robustness();
     test_malformed_forms();

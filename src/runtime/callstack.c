@@ -59,7 +59,8 @@ void gl_call_stack_pop_env(void) {
 
 static void __gl_print_call_frame(gl_call_frame_t frame) {
     fprintf(stderr, "  at - %s:%zu:%zu (%s)\n", frame.call_node->location.unit_name,
-            frame.call_node->location.line, frame.call_node->location.column, frame.func_name);
+            frame.call_node->location.line, frame.call_node->location.column,
+            frame.func_name != NULL ? frame.func_name : "anonymous");
 }
 
 // Pops and prints every frame from top to bottom. The stack is left empty.

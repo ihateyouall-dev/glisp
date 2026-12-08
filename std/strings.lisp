@@ -47,16 +47,18 @@
   "Returns the elements of LIST converted to strings and joined with SEPARATOR."
   (assert (or (list? list) (nil? list)) "LIST must be list")
   (assert (string? separator) "SEPARATOR must be string")
-  (let ((acc "")
+  ;; Collect the pieces and append once: growing a single string with
+  ;; string-append reallocates the whole result on every element.
+  (let ((pieces nil)
         (cur list)
         (started nil))
     (while cur
       (if started
-          (set acc (string-append acc separator (to-string (car cur))))
-          (set acc (to-string (car cur))))
+          (set pieces (cons (to-string (car cur)) (cons separator pieces)))
+          (set pieces (cons (to-string (car cur)) pieces)))
       (set started t)
       (set cur (cdr cur)))
-    acc))
+    (apply string-append (reverse pieces))))
 
 (defun string-starts-with? (string prefix)
   "Returns t when STRING begins with PREFIX."
@@ -101,14 +103,8 @@
   (assert (string? from) "FROM must be string")
   (assert (string? to) "TO must be string")
   (assert (> (len from) 0) "FROM must be non-empty")
-  (let* ((acc "")
-         (rest string)
-         (at (string-index rest from)))
-    (while at
-      (set acc (string-append acc (substring rest 0 at) to))
-      (set rest (substring rest (+ at (len from))))
-      (set at (string-index rest from)))
-    (string-append acc rest)))
+  ;; Splitting first avoids re-slicing the remainder on every occurrence.
+  (string-join (string-split string from) to))
 
 (defun string-whitespace? (string)
   "Returns t when STRING is one space, tab or newline character."
@@ -139,17 +135,21 @@
 (defun format (template &rest args)
   "Returns TEMPLATE with each {} replaced by the next argument converted with to-string."
   (assert (string? template) "TEMPLATE must be string")
-  (let* ((acc "")
+  ;; Collect the pieces and append once: growing ACC with string-append
+  ;; reallocates the whole result on every placeholder.
+  (let* ((pieces nil)
          (rest-template template)
          (remaining args)
          (at (string-index rest-template "{}")))
     (while at
-      (assert (not (nil? remaining)) "Not enough arguments for format")
-      (set acc (string-append acc (substring rest-template 0 at) (to-string (car remaining))))
+      ;; Testing REMAINING directly avoids copying the argument list.
+      (assert remaining "Not enough arguments for format")
+      (set pieces (cons (to-string (car remaining))
+                        (cons (substring rest-template 0 at) pieces)))
       (set rest-template (substring rest-template (+ at 2)))
       (set remaining (cdr remaining))
       (set at (string-index rest-template "{}")))
-    (string-append acc rest-template)))
+    (apply string-append (reverse (cons rest-template pieces)))))
 
 (defun string-pad-left (string width)
   "Returns STRING right-aligned in WIDTH characters, padded with spaces on the left."

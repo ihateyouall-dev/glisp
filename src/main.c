@@ -19,6 +19,12 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef _WIN32
+#include <io.h>
+#else
+#include <unistd.h>
+#endif
+
 #ifdef _MSC_VER
 #include "utils/strdup.h"
 #endif
@@ -28,17 +34,17 @@
 
 // Counts unclosed brackets, skipping string literals and line comments, so the
 // REPL knows whether a form is complete. A negative result means the line closed
-// more than it opened; the parser then reports the real error.
-static int __gl_bracket_balance(const char *line) {
+// more than it opened; the parser then reports the real error. The string state
+// is carried in and out, because a string literal may span several lines.
+static int __gl_bracket_balance(const char *line, int *in_string) {
     int balance = 0;
-    int in_string = 0;
 
     for (const char *p = line; *p != '\0'; ++p) {
-        if (in_string) {
+        if (*in_string) {
             if (*p == '\\' && p[1] != '\0') {
                 ++p;
             } else if (*p == '"') {
-                in_string = 0;
+                *in_string = 0;
             }
             continue;
         }
@@ -47,7 +53,7 @@ static int __gl_bracket_balance(const char *line) {
             break;
         }
         if (*p == '"') {
-            in_string = 1;
+            *in_string = 1;
         } else if (*p == '(' || *p == '[' || *p == '{') {
             ++balance;
         } else if (*p == ')' || *p == ']' || *p == '}') {
@@ -56,6 +62,47 @@ static int __gl_bracket_balance(const char *line) {
     }
 
     return balance;
+}
+
+// True when the REPL talks to a terminal; a pipe needs no prompts, history or
+// readline (which is slow on long non-interactive lines).
+static int __gl_stdin_is_interactive(void) {
+#ifdef _WIN32
+    return _isatty(_fileno(stdin));
+#else
+    return isatty(fileno(stdin));
+#endif
+}
+
+// Reads one line from stdin without readline. Returns NULL at end of input.
+static char *__gl_read_stdin_line(void) {
+    size_t capacity = 256;
+    size_t length = 0;
+    char *line = malloc(capacity);
+    if (line == NULL) {
+        return NULL;
+    }
+
+    int ch;
+    while ((ch = fgetc(stdin)) != EOF && ch != '\n') {
+        if (length + 1 >= capacity) {
+            capacity *= 2;
+            char *grown = realloc(line, capacity);
+            if (grown == NULL) {
+                free(line);
+                return NULL;
+            }
+            line = grown;
+        }
+        line[length++] = (char)ch;
+    }
+
+    if (ch == EOF && length == 0) {
+        free(line);
+        return NULL;
+    }
+    line[length] = '\0';
+    return line;
 }
 
 // Evaluates one -e expression in the global environment. Returns 0 on success.
@@ -125,8 +172,12 @@ int main(int argc, char **argv) {
     // Build the runtime and, unless disabled, evaluate the standard library.
     gl_init_global_env();
 
-    if (load_stdlib) {
-        gl_load_stdlib();
+    if (load_stdlib && gl_load_stdlib() != 0) {
+        // A missing or broken standard library would make the rest of the
+        // session fail in confusing ways, so it aborts the run.
+        gl_call_stack_cleanup();
+        gl_destroy_memory_heap();
+        return 1;
     }
 
     // Eval mode: evaluate each -e expression in order and exit.
@@ -156,7 +207,7 @@ int main(int argc, char **argv) {
             fprintf(stderr, "Cannot load file '%s'\n", file_to_run);
             gl_call_stack_cleanup();
             gl_destroy_memory_heap();
-            return -1;
+            return 1;
         }
 
         gl_call_stack_cleanup();
@@ -168,17 +219,22 @@ int main(int argc, char **argv) {
     // evaluate the whole form. Launching REPL otherwise
     printf("GLisp REPL version %s\n", GLISP_VERSION);
 
+    int interactive = __gl_stdin_is_interactive();
+    int failed = 0;
+
     while (1) {
         char *buffer = NULL;
         size_t buffer_len = 0;
         size_t buffer_cap = 0;
         int balance = 0;
+        int in_string = 0;
         int discard = 0;
 
         int need_more = 1;
 
         while (need_more) {
-            char *input = readline(buffer == NULL ? "\nglisp> " : "... ");
+            char *input = interactive ? readline(buffer == NULL ? "\nglisp> " : "... ")
+                                      : __gl_read_stdin_line();
 
             if (input == NULL) {
                 // Ctrl-D drops a pending form and exits from the main prompt.
@@ -188,9 +244,9 @@ int main(int argc, char **argv) {
                 break;
             }
 
-            if (input[0] != '\0') {
+            if (input[0] != '\0' && interactive) {
                 add_history(input);
-            } else if (buffer != NULL) {
+            } else if (input[0] == '\0' && buffer != NULL) {
                 // An empty line abandons the unfinished form.
                 discard = 1;
                 free(input);
@@ -206,7 +262,7 @@ int main(int argc, char **argv) {
                     free(buffer);
                     gl_call_stack_cleanup();
                     gl_destroy_memory_heap();
-                    return -1;
+                    return 1;
                 }
                 buffer = grown;
                 buffer_cap = needed;
@@ -218,13 +274,14 @@ int main(int argc, char **argv) {
             buffer_len += line_len;
 
             int empty_line = input[0] == '\0';
-            balance += __gl_bracket_balance(input);
+            balance += __gl_bracket_balance(input, &in_string);
             free(input);
 
             if (empty_line) {
                 break;
             }
-            need_more = balance > 0;
+            // An open string literal continues on the next line too.
+            need_more = balance > 0 || in_string;
         }
 
         if (discard || buffer == NULL) {
@@ -241,11 +298,14 @@ int main(int argc, char **argv) {
 
         gl_parser_destroy(&parser);
 
+        if (res == NULL) {
+            failed = 1;
+        }
         gl_value_print(res);
 
         free(buffer);
     }
     gl_call_stack_cleanup();
     gl_destroy_memory_heap();
-    return 0;
+    return failed ? 1 : 0;
 }

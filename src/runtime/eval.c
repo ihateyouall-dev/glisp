@@ -369,6 +369,9 @@ static void __gl_owned_ast_destroy(gl_owned_ast_t *owned) {
         gl_ast_destroy(owned->items[i]);
     }
     free(owned->items);
+    owned->items = NULL;
+    owned->size = 0;
+    owned->capacity = 0;
 }
 
 // Evaluates NODE in tail position. A call to a user function replaces the
@@ -512,8 +515,11 @@ static gl_value_t *__gl_eval_tail_impl(gl_ast_node_t *node, gl_owned_ast_t *owne
         }
         // A tail call starts a fresh evaluation, so the macro chain
         // that led here is finished; otherwise a macro used in a loop
-        // would count every iteration as one endless chain.
+        // would count every iteration as one endless chain. NODE now belongs
+        // to the callee's own tree, so the expansions are unreachable and must
+        // be freed here or a macro loop would grow without bound.
         *chain = 0;
+        __gl_owned_ast_destroy(owned);
         node = last;
     }
 

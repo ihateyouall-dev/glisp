@@ -1,7 +1,8 @@
 ;;; list.lisp - List accessors and operations
 
 (defun list (&rest args)
-  "Returns ARGS as a list."
+  "Returns ARGS as a list. Collection arguments are copied, because a call binds
+copies; array, vector and cons share their arguments."
   args)
 
 (defun first (x)
@@ -94,16 +95,21 @@
     (while pending
       (let ((cur (car pending)))
         (set pending (cdr pending))
-        ;; instanceof? is the primitive behind list?: the wrapper would deep-copy
-        ;; CUR on every step, which is quadratic for nested lists.
+        ;; A type test compares typeids: list?, instanceof? and nil? are Lisp
+        ;; functions, and every Lisp call deep-copies its argument, which is
+        ;; quadratic over the successive suffixes.
         (cond
-          ((instanceof? list-t cur)
+          ((= (typeof cur) list-t)
            ;; Push the elements in order without copying CUR: append would
            ;; deep-copy it as an argument.
            (let ((rev nil))
-             (while cur
+             (while (= (typeof cur) list-t)
                (set rev (cons (car cur) rev))
                (set cur (cdr cur)))
+             ;; An improper tail is an atom, not a terminator: queue it after
+             ;; the elements so it is flattened like any other value.
+             (if cur
+                 (set pending (cons cur pending)))
              (while rev
                (set pending (cons (car rev) pending))
                (set rev (cdr rev)))))

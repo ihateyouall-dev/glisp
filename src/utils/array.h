@@ -40,7 +40,9 @@
     }                                                                                              \
     Name##_t *Name##_copy(Name##_t *arr) {                                                         \
         Name##_t *res = gl_xmalloc(sizeof(Name##_t));                                              \
-        Name##_init(res, arr->size, arr->destroy_fn);                                              \
+        /* The elements are shared with the source, so the copy must not own                       \
+           them: inheriting the destroy callback would free them twice. */                         \
+        Name##_init(res, arr->size, NULL);                                                         \
         if (arr->size > 0 && arr->data) {                                                          \
             memcpy(res->data, arr->data, sizeof(T) * res->size);                                   \
         }                                                                                          \
