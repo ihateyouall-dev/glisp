@@ -1,6 +1,29 @@
+# Build trees: the Makefile and the CMake presets put everything here, and the
+# tidy job uses build-tidy/, which build-*/ covers.
 build/
-.cache/
-CMakeUserPresets.json
-__cmake_systeminformation/
 build-*/
-leaks.log
+__cmake_systeminformation/
+CMakeUserPresets.json
+compile_commands.json
+
+# Objects and binaries that end up outside a build tree
+*.o
+*.obj
+*.a
+*.exe
+
+# Tooling caches
+.cache/
+.clangd/
+
+# Runtime artifacts, including the leaks run from CI
+*.log
+
+# Editor and OS files
+.DS_Store
+.vscode/
+.idea/
+*.swp
+
+# Local agent workspace, not part of the project
+.workbuddy-ai/
