@@ -6,6 +6,7 @@
 #include "syntax.h"
 
 #include "diagnostics.h"
+#include "memory.h"
 #include "value.h"
 
 #include <stdio.h>
@@ -52,32 +53,77 @@ gl_value_t *gl_ast_to_value(gl_ast_node_t *node) {
             cur = cur->value.cons.cdr;
         }
 
-        gl_value_t *res = gl_ast_to_value(cur);
-        for (size_t i = count; i > 0; --i) {
-            res = gl_value_make_cons_raw(gl_ast_to_value(cars[i - 1]), res);
+        // A missing tail (cur == NULL) is a proper list ending in nil.
+        size_t root_mark = gl_gc_root_mark();
+        gl_value_t *res = cur == NULL ? gl_value_make_nil() : gl_ast_to_value(cur);
+        if (res == NULL) {
+            free(cars);
+            return NULL;
         }
+        for (size_t i = count; i > 0; --i) {
+            // Keep the partial list rooted while converting the next car.
+            gl_gc_roots_release(root_mark);
+            gl_gc_push_root(res);
+            gl_value_t *car = gl_ast_to_value(cars[i - 1]);
+            if (car == NULL) {
+                gl_gc_roots_release(root_mark);
+                free(cars);
+                return NULL;
+            }
+            gl_gc_push_root(car);
+            res = gl_value_make_cons_raw(car, res);
+        }
+        gl_gc_roots_release(root_mark);
 
         free(cars);
         return res;
     }
     case GL_AST_ARRAY: {
+        size_t root_mark = gl_gc_root_mark();
         gl_value_array_t *arr = malloc(sizeof(gl_value_array_t));
+        if (arr == NULL) {
+            return NULL;
+        }
         gl_value_array_init(arr, node->value.array.size, NULL);
 
         for (size_t i = 0; i < node->value.array.size; ++i) {
-            arr->data[i] = gl_ast_to_value(node->value.array.data[i]);
+            gl_value_t *elem = gl_ast_to_value(node->value.array.data[i]);
+            if (elem == NULL) {
+                // Never store NULL: later uses of the array dereference elements.
+                gl_value_array_destroy(arr);
+                free(arr);
+                gl_gc_roots_release(root_mark);
+                return NULL;
+            }
+            gl_gc_push_root(elem);
+            arr->data[i] = elem;
         }
-        return gl_value_make_array_from(arr);
+        gl_value_t *res = gl_value_make_array_from(arr);
+        gl_gc_roots_release(root_mark);
+        return res;
     }
     case GL_AST_VECTOR: {
+        size_t root_mark = gl_gc_root_mark();
         gl_value_vector_t *vec = malloc(sizeof(gl_value_vector_t));
+        if (vec == NULL) {
+            return NULL;
+        }
         gl_value_vector_init(vec, NULL);
 
         for (size_t i = 0; i < node->value.vector.size; ++i) {
             gl_value_t *elem = gl_ast_to_value(*gl_ast_vector_at(&node->value.vector, i));
+            if (elem == NULL) {
+                gl_value_vector_destroy(vec);
+                free(vec);
+                gl_gc_roots_release(root_mark);
+                return NULL;
+            }
+            gl_gc_push_root(elem);
             gl_value_vector_push_back(vec, elem);
         }
-        return gl_value_make_vector_from(vec);
+        gl_value_t *res = gl_value_make_vector_from(vec);
+        gl_gc_roots_release(root_mark);
+        return res;
     }
     }
 

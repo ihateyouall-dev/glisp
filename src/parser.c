@@ -263,6 +263,43 @@ static gl_ast_node_t *__gl_parser_parse_list(gl_parser_t *parser) {
             return NULL;
         }
 
+        // Dotted pair: (a b . c) puts c in the cdr of the last cell.
+        if (token.type == GL_LEX_SYMBOL && token.value != NULL && strcmp(token.value, ".") == 0) {
+            if (list_head == NULL) {
+                gl_diagnostic_report_error(gl_make_error(GL_SYNTAX_ERROR, GL_ERROR, token.location,
+                                                         "Expected an element before '.'"));
+                return NULL;
+            }
+            __gl_parser_advance(parser);
+            gl_lex_token_t after_dot = __gl_parser_current_token(parser);
+            // (a . . b) has no tail expression either: a second dot is not one.
+            if (after_dot.type == GL_LEX_RPAREN || after_dot.type == GL_LEX_EOF ||
+                (after_dot.type == GL_LEX_SYMBOL && after_dot.value != NULL &&
+                 strcmp(after_dot.value, ".") == 0)) {
+                gl_diagnostic_report_error(gl_make_error(GL_SYNTAX_ERROR, GL_ERROR, token.location,
+                                                         "Expected an expression after '.'"));
+                gl_ast_destroy(list_head);
+                return NULL;
+            }
+            gl_ast_node_t *tail = __gl_parser_parse_expression(parser);
+            if (tail == NULL) {
+                gl_ast_destroy(list_head);
+                return NULL;
+            }
+            gl_lex_token_t close = __gl_parser_current_token(parser);
+            if (close.type != GL_LEX_RPAREN) {
+                gl_diagnostic_report_error(gl_make_error(GL_SYNTAX_ERROR, GL_ERROR, close.location,
+                                                         "Expected ')' after dotted tail"));
+                gl_ast_destroy(tail);
+                gl_ast_destroy(list_head);
+                return NULL;
+            }
+            __gl_parser_advance(parser);
+            gl_ast_destroy(current_tail->value.cons.cdr);
+            current_tail->value.cons.cdr = tail;
+            return list_head;
+        }
+
         gl_ast_node_t *new_node = __gl_parser_parse_expression(parser);
 
         // Terminating if we got error in node parsing

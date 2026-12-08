@@ -81,10 +81,18 @@ copies; array, vector and cons share their arguments."
 (defun zip (a b)
   "Returns a list of two-element lists from A and B, stopping at the shorter one."
   (let ((acc nil))
-    (while (and a b)
-      (set acc (cons (list (car a) (car b)) acc))
-      (set a (cdr a))
-      (set b (cdr b)))
+    (if (and (or (nil? a) (= (typeof a) list-t))
+             (or (nil? b) (= (typeof b) list-t)))
+        (while (and a b)
+          (set acc (cons (list (car a) (car b)) acc))
+          (set a (cdr a))
+          (set b (cdr b)))
+        ;; Arrays and vectors (or a mix with lists) are walked by index.
+        (let ((n (if (< (len a) (len b)) (len a) (len b)))
+              (i 0))
+          (while (< i n)
+            (set acc (cons (list (nth a i) (nth b i)) acc))
+            (set i (+ i 1)))))
     (reverse acc)))
 
 (defun flatten (x)
@@ -121,9 +129,11 @@ copies; array, vector and cons share their arguments."
   "Returns the first pair in ALIST whose car is KEY, or nil when there is none."
   (let ((cur alist)
         (found nil))
+    ;; Entries that are not cons cells (nil, atoms) are skipped, as in Emacs.
     (while (and cur (nil? found))
-      (if (= (car (car cur)) key)
-          (set found (car cur)))
+      (let ((e (car cur)))
+        (if (and (= (typeof e) list-t) (= (car e) key))
+            (set found e)))
       (set cur (cdr cur)))
     found))
 
@@ -139,7 +149,9 @@ copies; array, vector and cons share their arguments."
   (let ((acc nil)
         (cur alist))
     (while cur
-      (if (not (= (car (car cur)) key))
-          (set acc (cons (car cur) acc)))
+      ;; Non-pair entries are kept unchanged instead of crashing on car.
+      (let ((e (car cur)))
+        (if (not (and (= (typeof e) list-t) (= (car e) key)))
+            (set acc (cons e acc))))
       (set cur (cdr cur)))
     (reverse acc)))
