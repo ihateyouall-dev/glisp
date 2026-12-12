@@ -1978,31 +1978,44 @@ GL_BUILTIN(pow) {
     return gl_value_make_float(powl(gl_value_get_float(x), gl_value_get_float(power)));
 }
 
+// Accepts "r", "w" or "a", each optionally followed by "+" and/or "b" (each at
+// most once, in either order). The lone "+" is shorthand for read/write.
 static gl_file_mode_t __gl_parse_file_mode(const char *mode) {
-    if (!mode) {
+    if (!mode || mode[0] == '\0') {
         return 0;
     }
 
-    char *current = (char *)mode;
+    if (strcmp(mode, "+") == 0) {
+        return GL_FILE_READ | GL_FILE_WRITE;
+    }
+
+    const char *current = mode;
 
     gl_file_mode_t res = 0;
+    switch (*current) {
+    case 'r':
+        res = GL_FILE_READ;
+        break;
+    case 'w':
+        res = GL_FILE_WRITE;
+        break;
+    case 'a':
+        res = GL_FILE_APPEND;
+        break;
+    default:
+        return 0;
+    }
+    current += 1;
+
+    int binary = 0;
+    int update = 0;
     while (*current != '\0') {
-        switch (*current) {
-        case 'r':
-            res |= GL_FILE_READ;
-            break;
-        case 'w':
-            res |= GL_FILE_WRITE;
-            break;
-        case 'a':
-            res |= GL_FILE_APPEND;
-            break;
-        case '+':
+        if (*current == 'b' && !binary) {
+            binary = 1;
+        } else if (*current == '+' && !update) {
+            update = 1;
             res |= (GL_FILE_READ | GL_FILE_WRITE);
-            break;
-        case 'b':
-            break;
-        default:
+        } else {
             return 0;
         }
         current += 1;
@@ -2047,11 +2060,18 @@ GL_BUILTIN(open) {
         file_mode = __gl_parse_file_mode(mode_str);
 
         if (file_mode == 0) {
-            gl_diagnostic_report_error(
-                gl_make_error(GL_SYNTAX_ERROR, GL_ERROR, called_at,
-                              "Wrong file mode string: expected \"r\", \"w\" or \"a\", optionally "
-                              "followed by \"+\" and/or \"b\""));
+            gl_diagnostic_report_error(gl_make_error(
+                GL_SYNTAX_ERROR, GL_ERROR, called_at,
+                "Wrong file mode string: expected \"r\", \"w\" or \"a\", optionally "
+                "followed by \"+\" and/or \"b\" (each at most once, in either order), "
+                "or the lone \"+\" for read and write"));
             return NULL;
+        }
+
+        // fopen has no "+" mode of its own; the shorthand opens an update stream
+        // without truncating, which is what "r+" does.
+        if (strcmp(mode_str, "+") == 0) {
+            mode_str = __gl_file_mode_to_fopen(file_mode);
         }
     } else if (mode->type == GL_VAL_INT) {
         int64_t raw_mode = gl_value_get_int(mode);

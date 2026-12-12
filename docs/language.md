@@ -53,9 +53,11 @@ and octal with one to three digits (`\033`). An escape that is not listed keeps
 the character without the backslash: `"\U"` is the one-character string `U`. A
 `\x` with no hex digit after it is kept as `\x`. A backslash escapes the
 character after it, so `"\""` is a string holding one double quote, and a
-backslash before the closing quote leaves the string unterminated. A NUL byte
-from `\0` or `\x00` ends the string. The printer emits strings verbatim, so
-`write` cannot produce a form that the reader could read back.
+backslash before the closing quote leaves the string unterminated. Strings are
+NUL-terminated, so a NUL byte cannot be represented: `\0`, `\00`, `\x00`, and
+any other escape whose value is zero are syntax errors. The printer emits
+strings verbatim, so `write` cannot produce a form that the reader could read
+back.
 
 The reader accepts dotted lists with at least one element before the dot, such as
 `(a b . c)`. Exactly one expression follows the dot and becomes the final cdr;

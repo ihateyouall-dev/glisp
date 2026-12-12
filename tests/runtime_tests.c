@@ -88,6 +88,61 @@ static gl_value_t *eval_expr(const char *src) {
     return res;
 }
 
+// Evaluates SRC with stderr redirected to a temporary file, then copies the
+// captured diagnostics into OUT so a test can assert on the message.
+static gl_value_t *eval_str_capture_stderr(const char *src, char *out, size_t out_size) {
+    if (out_size == 0) {
+        return eval_str(src);
+    }
+    out[0] = '\0';
+
+    FILE *capture = tmpfile();
+    if (capture == NULL) {
+        return eval_str(src);
+    }
+
+    fflush(stderr);
+#ifdef _WIN32
+    int saved = _dup(_fileno(stderr));
+    if (saved < 0) {
+        fclose(capture);
+        return eval_str(src);
+    }
+    if (_dup2(_fileno(capture), _fileno(stderr)) != 0) {
+        _close(saved);
+        fclose(capture);
+        return eval_str(src);
+    }
+#else
+    int saved = dup(fileno(stderr));
+    if (saved < 0) {
+        fclose(capture);
+        return eval_str(src);
+    }
+    if (dup2(fileno(capture), fileno(stderr)) < 0) {
+        close(saved);
+        fclose(capture);
+        return eval_str(src);
+    }
+#endif
+
+    gl_value_t *res = eval_str(src);
+    fflush(stderr);
+#ifdef _WIN32
+    _dup2(saved, _fileno(stderr));
+    _close(saved);
+#else
+    dup2(saved, fileno(stderr));
+    close(saved);
+#endif
+
+    rewind(capture);
+    size_t got = fread(out, 1, out_size - 1, capture);
+    out[got] = '\0';
+    fclose(capture);
+    return res;
+}
+
 static gl_value_t *__test_tail_call_site(gl_location_t called_at, gl_function_args_t *args) {
     (void)called_at;
     (void)args;
@@ -1414,6 +1469,14 @@ void test_float_printing(void) {
          "large integral float stays in fixed form");
     TEST(strcmp(gl_value_get_string(eval_str("(to-string (/ 1.0 3.0))")), "0.333333333333333") == 0,
          "float keeps fifteen significant digits");
+
+    // Non-finite floats have one canonical, documented spelling each.
+    TEST(strcmp(gl_value_get_string(eval_str("(to-string (/ 1.0 0.0))")), "inf") == 0,
+         "positive infinity prints as inf");
+    TEST(strcmp(gl_value_get_string(eval_str("(to-string (/ -1.0 0.0))")), "-inf") == 0,
+         "negative infinity prints as -inf");
+    TEST(strcmp(gl_value_get_string(eval_str("(to-string (/ 0.0 0.0))")), "nan") == 0,
+         "NaN prints as nan");
 }
 
 void test_typeid(void) {
@@ -2611,6 +2674,12 @@ void test_io(void) {
     TEST(gl_value_get_bool(eval_str("(open? io-file)")) == 0, "open? on closed file");
     TEST(gl_value_get_int(eval_str("(file-mode io-file)")) == (GL_FILE_READ | GL_FILE_WRITE),
          "file-mode survives close");
+    TEST(gl_value_get_bool(eval_str("(readable? io-file)")) == 0,
+         "readable? is nil on a closed file");
+    TEST(gl_value_get_bool(eval_str("(writable? io-file)")) == 0,
+         "writable? is nil on a closed file");
+    TEST(gl_value_get_bool(eval_str("(appendable? io-file)")) == 0,
+         "appendable? is nil on a closed file");
     TEST(eval_expr("(eof? io-file)") == NULL, "eof? on closed file fails");
     TEST(eval_expr("(flush io-file)") == NULL, "flush on closed file fails");
     TEST(eval_expr("(open? 1)") == NULL, "open? rejects non-file");
@@ -2649,6 +2718,8 @@ void test_io(void) {
     TEST(gl_value_get_bool(eval_str("(appendable? io-file)")) == 1, "append file is appendable");
     TEST(gl_value_get_bool(eval_str("(readable? io-file)")) == 0, "append file is not readable");
     eval_str("(close io-file)");
+    TEST(gl_value_get_bool(eval_str("(appendable? io-file)")) == 0,
+         "appendable? is nil after an append stream is closed");
 
     snprintf(src, sizeof(src), "(set io-file (open-write \"%s\"))", path);
     TEST(eval_str(src) != NULL, "open-write helper");
@@ -2661,6 +2732,48 @@ void test_io(void) {
     TEST(gl_value_get_int(eval_str("(file-mode io-file)")) == (GL_FILE_READ | GL_FILE_WRITE),
          "open-read-write mode is read|write");
     eval_str("(close io-file)");
+
+    // Every documented mode string opens, with the suffixes in either order.
+    const char *valid_modes[] = {"r",   "rb",  "r+", "rb+", "r+b", "w",  "wb", "w+",
+                                 "wb+", "w+b", "a",  "ab+", "a+b", "a+", "ab", "+"};
+    for (size_t i = 0; i < sizeof(valid_modes) / sizeof(valid_modes[0]); ++i) {
+        snprintf(src, sizeof(src), "(set io-file (open \"%s\" \"%s\"))", path, valid_modes[i]);
+        gl_value_t *opened = eval_str(src);
+        char message[64];
+        snprintf(message, sizeof(message), "open accepts mode \"%s\"", valid_modes[i]);
+        TEST(opened != NULL && opened->type == GL_VAL_FILE, message);
+        if (opened != NULL) {
+            eval_str("(close io-file)");
+        }
+    }
+
+    // The lone "+" is shorthand for read/write without truncation.
+    snprintf(src, sizeof(src), "(set io-file (open \"%s\" \"+\"))", path);
+    TEST(eval_str(src) != NULL, "open accepts the + shorthand");
+    TEST(gl_value_get_int(eval_str("(file-mode io-file)")) == (GL_FILE_READ | GL_FILE_WRITE),
+         "the + shorthand maps to read|write");
+    TEST(gl_value_get_bool(eval_str("(readable? io-file)")) == 1, "+ file is readable");
+    TEST(gl_value_get_bool(eval_str("(writable? io-file)")) == 1, "+ file is writable");
+    eval_str("(close io-file)");
+
+    // A malformed mode is a syntax error that names the accepted grammar.
+    snprintf(src, sizeof(src), "(open \"%s\" \"rw\")", path);
+    char diag[1024];
+    gl_value_t *invalid = eval_str_capture_stderr(src, diag, sizeof(diag));
+    TEST(invalid == NULL, "open rejects mode rw");
+    TEST(strstr(diag, "expected \"r\", \"w\" or \"a\"") != NULL,
+         "the mode error lists the accepted base modes");
+    TEST(strstr(diag, "optionally followed by \"+\" and/or \"b\"") != NULL,
+         "the mode error describes the accepted suffixes");
+    TEST(strstr(diag, "lone \"+\"") != NULL, "the mode error mentions the + shorthand");
+
+    const char *invalid_modes[] = {"rw", "wr", "rr", "r++", "rbb", "r+b+", "b", "+b", ""};
+    for (size_t i = 0; i < sizeof(invalid_modes) / sizeof(invalid_modes[0]); ++i) {
+        snprintf(src, sizeof(src), "(open \"%s\" \"%s\")", path, invalid_modes[i]);
+        char message[64];
+        snprintf(message, sizeof(message), "open rejects mode \"%s\"", invalid_modes[i]);
+        TEST(eval_expr(src) == NULL, message);
+    }
 
     snprintf(src, sizeof(src), "(open \"%s\" 0)", path);
     TEST(eval_expr(src) == NULL, "open rejects zero integer mode");
@@ -2738,6 +2851,25 @@ void test_string_escapes(void) {
     TEST(gl_value_get_int(eval_str("(len \"a\\nb\")")) == 3, "newline escape");
     TEST(gl_value_get_int(eval_str("(len \"\\x41\\x42\")")) == 2, "hex escapes");
     TEST(strcmp(gl_value_get_string(eval_str("\"\\x41\\x42\"")), "AB") == 0, "hex escape value");
+
+    // An escaped quote is part of the string, not its terminator.
+    TEST(gl_value_get_int(eval_str("(len \"a\\\"b\")")) == 3, "escaped quote length");
+    TEST(strcmp(gl_value_get_string(eval_str("\"a\\\"b\"")), "a\"b") == 0, "escaped quote value");
+    TEST(eval_str("(println \"a\\\"b\")")->type == GL_VAL_NIL, "println handles an escaped quote");
+
+    // A NUL escape cannot be represented in a NUL-terminated string, so it is
+    // rejected instead of silently truncating the literal.
+    char diag[1024];
+    gl_value_t *nul = eval_str_capture_stderr("(len \"a\\0b\")", diag, sizeof(diag));
+    TEST(nul == NULL, "a \\0 escape in a string literal is a syntax error");
+    TEST(strstr(diag, "NUL") != NULL, "the rejected NUL escape error mentions the NUL byte");
+    nul = eval_str_capture_stderr("(len \"a\\x00b\")", diag, sizeof(diag));
+    TEST(nul == NULL, "a \\x00 escape in a string literal is a syntax error");
+    TEST(strstr(diag, "NUL") != NULL, "the rejected \\x00 error mentions the NUL byte");
+
+    // A backslash before "0" is an ordinary backslash character, not a NUL.
+    TEST(strcmp(gl_value_get_string(eval_str("\"\\\\0\"")), "\\0") == 0,
+         "an escaped backslash before 0 is not a NUL escape");
 }
 
 void test_gc_stress(void) {

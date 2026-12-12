@@ -104,6 +104,45 @@ begin:
     }
 }
 
+static int __gl_hex_value(char ch) {
+    if (ch >= '0' && ch <= '9') {
+        return ch - '0';
+    }
+    if (ch >= 'a' && ch <= 'f') {
+        return ch - 'a' + 10;
+    }
+    if (ch >= 'A' && ch <= 'F') {
+        return ch - 'A' + 10;
+    }
+    return -1;
+}
+
+// Returns 1 when the escape whose first character is ESC decodes to a NUL byte.
+// Strings are NUL-terminated, so such an escape could only silently truncate.
+static int __gl_escape_is_nul(const char *esc) {
+    int value = 0;
+    int digits = 0;
+
+    if (*esc == 'x' || *esc == 'X') {
+        ++esc;
+        while (digits < 2 && __gl_hex_value(*esc) >= 0) {
+            value = value * 16 + __gl_hex_value(*esc);
+            ++esc;
+            ++digits;
+        }
+    } else if (*esc >= '0' && *esc <= '7') {
+        while (digits < 3 && *esc >= '0' && *esc <= '7') {
+            value = value * 8 + (*esc - '0');
+            ++esc;
+            ++digits;
+        }
+    } else {
+        return 0;
+    }
+
+    return digits > 0 && value == 0;
+}
+
 // Characters that terminate a symbol token.
 static int __issymbol(char ch) {
     return !isspace((unsigned char)ch) && ch != '(' && ch != ')' && ch != ';' && ch != '"' &&
@@ -114,6 +153,8 @@ static gl_lex_token_t __lexer_read_token(gl_lexer_t *lexer) {
     gl_lex_token_t res;
     res.type = GL_LEX_UNKNOWN;
     res.status = LEX_OK;
+    res.value = NULL;
+    res.error = NULL;
     res.location = lexer->location;
 
     switch (gl_lexer_current(lexer)) {
@@ -158,6 +199,16 @@ static gl_lex_token_t __lexer_read_token(gl_lexer_t *lexer) {
             // An escaped quote does not end the string; escapes are decoded
             // later, the raw text is copied as is.
             if (gl_lexer_current(lexer) == '\\' && gl_lexer_peek(lexer) != '\0') {
+                // A zero-valued escape would decode to a NUL and silently end
+                // the string, so it is rejected while the token is scanned.
+                const char *esc = lexer->location.src + lexer->location.pos + 1;
+                if (__gl_escape_is_nul(esc)) {
+                    res.status = LEX_ERROR;
+                    res.error = "String literal cannot contain a NUL byte: \\0, \\00, \\x00 "
+                                "and other zero-valued escapes are not supported";
+                    res.location = lexer->location;
+                    return res;
+                }
                 gl_lexer_advance(lexer);
             }
             gl_lexer_advance(lexer);

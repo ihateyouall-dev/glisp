@@ -951,10 +951,21 @@ static void __gl_out_cstr(gl_out_t *out, const char *text) {
 static void __gl_fprint_float(gl_out_t *out, long double num) {
     char buf[64];
 
+    // Non-finite values have a library-dependent spelling (for example "-nan"
+    // when the NaN sign bit is set), so print the documented canonical forms.
+    if (isnan(num)) {
+        __gl_out_cstr(out, "nan");
+        return;
+    }
+    if (isinf(num)) {
+        __gl_out_cstr(out, num < 0 ? "-inf" : "inf");
+        return;
+    }
+
     snprintf(buf, sizeof(buf), "%.15Lg", num);
-    // "inf" and "nan" have no fractional part; a ".0" suffix would suggest a
-    // decimal representation they do not have.
-    if (isfinite(num) && strpbrk(buf, ".eE") == NULL) {
+    // A finite value without a fractional part gets a ".0" suffix so it still
+    // reads back as a float.
+    if (strpbrk(buf, ".eE") == NULL) {
         size_t len = strlen(buf);
         snprintf(buf + len, sizeof(buf) - len, ".0");
     }

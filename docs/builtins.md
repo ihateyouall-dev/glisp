@@ -233,6 +233,9 @@ Integer arithmetic is arbitrary precision. A result that does not fit in 64 bits
 becomes a bignum instead of wrapping; bignums print as plain digits, compare
 exactly, and report their type as `bignum`.
 
+Finite floats print with a decimal point or an exponent. The non-finite values
+print canonically as `inf`, `-inf`, and `nan`.
+
 ### Math
 
 All of these return floats.
@@ -348,8 +351,9 @@ equal.
 
 #### Mode strings
 
-`open` accepts `"r"`, `"w"`, or `"a"`, optionally combined with `+` and/or `b`
-(e.g. `"r+"`, `"wb"`, `"a+"`). `w` truncates; `a` appends.
+`open` accepts `"r"`, `"w"`, or `"a"`, optionally followed by `"+"` and/or `"b"`
+(each at most once, in either order; e.g. `"r+"`, `"w+b"`, `"rb+"`). The lone
+`"+"` is shorthand for read/write, like `"r+"`. `w` truncates; `a` appends.
 
 #### Mode bitmask
 

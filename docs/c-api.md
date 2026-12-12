@@ -69,7 +69,8 @@ their elements unless a `destroy_fn` is supplied to `Name_init`.
 - `gl_lex_token_destroy(token)` releases a token's text buffer.
 
 Tokens carry a `gl_lex_token_status_t`; `LEX_ERROR` indicates malformed input
-such as an unterminated string.
+such as an unterminated string or a NUL escape. A malformed string token may
+also carry a static `error` message for the parser to report.
 
 ### `parser.h`
 

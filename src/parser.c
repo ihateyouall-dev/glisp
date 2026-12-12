@@ -216,11 +216,11 @@ static gl_ast_node_t *__gl_parser_parse_form(gl_parser_t *parser) {
         res = __gl_parser_parse_symbol(parser);
         break;
     case GL_LEX_STRLITERAL:
-        if (token.status == LEX_ERROR) { // Unterminated string literal
+        if (token.status == LEX_ERROR) {
+            const char *message =
+                token.error != NULL ? token.error : "Unterminated string, expected '\"' to close";
             gl_diagnostic_report_error(
-                gl_make_error(GL_SYNTAX_ERROR, GL_ERROR, token.location,
-
-                              "Unterminated string, expected '\"' to close"));
+                gl_make_error(GL_SYNTAX_ERROR, GL_ERROR, token.location, (char *)message));
             break;
         }
         res = __gl_parser_parse_string(parser);
