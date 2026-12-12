@@ -89,6 +89,15 @@ builtin uses C remainder semantics, where the sign follows the dividend.
 | Signature | Description |
 | :--- | :--- |
 | `(cbrt x)` | Cube root |
+| `(expt base power)` | `base` raised to `power`; exact for an integer `base` and non-negative integer `power` |
+| `(isqrt n)` | Floored integer square root of a non-negative integer, exact for bignums |
+
+`expt` uses exponentiation by squaring when both arguments are integers and the
+power is non-negative, so `(expt 2 100)` is the exact bignum
+`1267650600228229401496703205376` rather than a float; `(expt 2 -1)` is `0.5`
+and `(expt 0 0)` is an error, matching `pow`. `isqrt` returns the largest
+integer whose square is at most `n`, so `(isqrt 15)` is `3`; a negative or float
+argument raises an assertion.
 
 `sqrt` and `pow` are native builtins; see [builtins.md](builtins.md#math).
 
@@ -118,17 +127,45 @@ Domain errors are reported with `assert` and abort the current form.
 | `(list ...)` | Returns its arguments as a list. |
 | `(first x)` | `car` |
 | `(last x)` | Last element; O(n) |
+| `(last-pair lst)` | Last cons cell; an improper list returns its final pair |
 | `(caar x)`, `(cadr x)`, `(cdar x)`, `(cddr x)`, `(caddr x)` | Conventional accessor compositions |
 | `(reverse lst)` | Reverses a list (iterative) |
 | `(append a b)` | Concatenates two lists (recursive) |
 | `(member item lst)` | Returns the sublist starting at `item`, or `nil`; compares with `=` |
+| `(nthcdr lst count)` | `lst` after its first `count` elements, sharing the remaining cells |
+| `(list-tail lst count)` | Same as `nthcdr` |
+| `(list-ref lst index)` | Element at `index`; a negative or out-of-range index is an error |
 | `(take lst count)` | Returns the first `count` elements as a new list |
 | `(drop lst count)` | Returns `lst` without its first `count` elements |
+| `(take-while pred lst)` | Longest prefix of `lst` whose elements satisfy `pred` |
+| `(drop-while pred lst)` | `lst` without that prefix, sharing the remaining cells |
+| `(remove item lst)` | New list without the elements `=` to `item` |
+| `(delete item lst)` | Same as `remove`; see the note below |
+| `(count item lst)` | Number of elements `=` to `item` |
+| `(sum lst)` | Sum of the numbers in `lst`; an empty list gives `0` |
 | `(zip a b)` | Pairs lists, arrays, or vectors (including mixed pairs), stopping at the shorter input |
 | `(flatten x)` | Returns a flat list of the atoms in `x`, descending into nested lists |
 | `(assoc key alist)` | First pair whose car is `key`, or `nil` |
 | `(alist-get key alist [default])` | Cdr of that pair, or `default` (or `nil`) |
 | `(alist-delete key alist)` | `alist` without the pairs whose car is `key` |
+
+`remove`, `delete` and `count` compare with `=`, exactly like `member`;
+`take-while` and `drop-while` take a predicate like `filter`. GLisp calls
+receive copies of their collection arguments, so `delete` cannot mutate the
+caller's list and behaves like `remove`. `nthcdr` and `list-tail` share the
+remaining cells with `lst` and, like `drop`, return `nil` when `count` reaches
+past the end.
+
+```lisp
+(nthcdr (list 1 2 3 4) 2)        ; => (3 4)
+(list-ref (list "a" "b") 1)      ; => "b"
+(last-pair (cons 1 2))           ; => (1 . 2)
+(remove 2 (list 1 2 3 2))        ; => (1 3)
+(count 2 (list 1 2 2 3))         ; => 2
+(sum (list 1 2 3))               ; => 6
+(take-while odd? (list 1 3 4 5)) ; => (1 3)
+(drop-while odd? (list 1 3 4 5)) ; => (4 5)
+```
 
 ## strings.lisp
 
@@ -142,6 +179,13 @@ Domain errors are reported with `assert` and abort the current form.
 | `(string-ends-with? string suffix)` | `t` when `string` ends with `suffix` |
 | `(string-repeat string count)` | `string` repeated `count` times; zero or less gives `""` |
 | `(string-replace string from to)` | Replaces every occurrence of `from`, left to right and without overlap |
+| `(string-count haystack needle)` | Number of non-overlapping `needle` occurrences; `needle` must be non-empty |
+| `(string-index-right haystack needle)` | Last index of `needle`, or `nil`; an empty `needle` gives the length |
+| `(string-capitalize string)` | Upcases the first character of each word and downcases the rest |
+| `(string->list string)` | List of the one-character strings of `string` |
+| `(list->string chars)` | Concatenates the strings in `chars`, e.g. `string->list` output |
+| `(string->symbol string)` | Symbol named `string`; see the reader restriction below |
+| `(symbol->string symbol)` | Name of `symbol` as a string |
 | `(string-whitespace? string)` | `t` for a single space, tab, newline or carriage return |
 | `(string-trim-left string)` | `string` without leading whitespace |
 | `(string-trim-right string)` | `string` without trailing whitespace |
@@ -168,6 +212,19 @@ separators produces a one-element list.
 argument gives `"{1}"`, because the first `{}` starts at the second character.
 Build such text by concatenation instead.
 
+`string-count` scans left to right and resumes after each match, so
+`(string-count "aaaa" "aa")` is `2`; an empty separator is an error.
+`string-index-right` returns `nil` when the needle is absent, and the length of
+the haystack for an empty needle. `string-capitalize` treats a run of ASCII
+letters and digits as one word, so `(string-capitalize "a1b")` is `"A1b"`.
+
+`string->symbol` goes through `read`, because the reader is the only primitive
+that creates symbols. The text must therefore read as exactly one bare symbol:
+`"foo"`, `"set!"` and `"empty?"` work, while `"foo bar"`, `"(foo)"`, `"123"`
+and `""` are rejected with an assertion. A symbol named `"nil"` or `"t"` is
+created like any other symbol and is distinct from the global `nil` and `t`
+bindings. `symbol->string` is the inverse for every accepted name.
+
 ## iter.lisp
 
 | Signature | Description |
@@ -190,6 +247,12 @@ is an error. `reduce`, `each`, `any?`, and `all?` support lists, arrays, and
 vectors. List inputs must be proper lists; improper inputs raise an error. `flatten`
 treats an improper tail as an atom.
 
+`to-list`, `to-array` and `to-vector` are the collection converters. Because
+they accept lists, arrays and vectors, they already cover `list->vector`,
+`vector->list`, `array->vector` and `vector->array`; no separate functions are
+defined. They do not accept a string, because `apply` only spreads those three
+collection types; use `string->list` and `list->string` for strings.
+
 ```lisp
 (map 1+ [1 2 3])              ; => [2 3 4]
 (filter even? '(1 2 3 4))     ; => (2 4)
@@ -207,6 +270,7 @@ treats an improper tail as an atom.
 | `(hash->alist map)` | List of `(key . value)` pairs |
 | `(hash-merge &rest maps)` | New map with every entry; later maps win on a shared key |
 | `(hash-copy map)` | Shallow copy of `map` |
+| `(hash-has-key? map key)` | `t` when `map` has an entry for `key`; alias for `hash-has?` |
 
 Ordering is unspecified for all three, because a hash map has none. `hash->alist`
 is the way to sort entries: `(sort-by car (hash->alist map))`.

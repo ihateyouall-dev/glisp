@@ -2075,6 +2075,122 @@ void test_list_helpers(void) {
     TEST(gl_value_get_int(eval_str("(car (flatten (list (list 1 2) 3)))")) == 1,
          "flatten keeps order");
 }
+
+void test_stdlib_gaps(void) {
+    // list.lisp
+    TEST(gl_value_get_bool(eval_str("(= (nthcdr (list 1 2 3 4) 2) (list 3 4))")) == 1,
+         "nthcdr skips the prefix");
+    TEST(eval_str("(nthcdr (list 1 2) 5)")->type == GL_VAL_NIL, "nthcdr past the end");
+    TEST(gl_value_get_bool(eval_str("(= (list-tail (list 1 2 3) 1) (list 2 3))")) == 1,
+         "list-tail returns the suffix");
+    TEST(eval_str("(list-tail (list 1) 2)")->type == GL_VAL_NIL, "list-tail past the end");
+    TEST(gl_value_get_int(eval_str("(list-ref (list 7 8 9) 1)")) == 8,
+         "list-ref returns the element");
+    TEST(eval_expr("(list-ref (list 1) 5)") == NULL, "list-ref rejects an out-of-range index");
+    TEST(gl_value_get_bool(eval_str("(= (last-pair (list 1 2 3)) (list 3))")) == 1,
+         "last-pair returns the final cons");
+    TEST(gl_value_get_int(eval_str("(cdr (last-pair (cons 1 2)))")) == 2,
+         "last-pair keeps an improper tail");
+    TEST(eval_expr("(last-pair nil)") == NULL, "last-pair rejects nil");
+    TEST(gl_value_get_bool(eval_str("(= (remove 2 (list 1 2 3 2)) (list 1 3))")) == 1,
+         "remove drops every match");
+    TEST(gl_value_get_bool(eval_str("(= (remove 9 (list 1 2)) (list 1 2))")) == 1,
+         "remove without a match");
+    TEST(gl_value_get_bool(eval_str("(= (delete \"a\" (list \"a\" \"b\")) (list \"b\"))")) == 1,
+         "delete behaves like remove");
+    TEST(eval_str("(delete 1 nil)")->type == GL_VAL_NIL, "delete of nil");
+    TEST(gl_value_get_int(eval_str("(count 2 (list 1 2 2 3))")) == 2, "count matches");
+    TEST(gl_value_get_int(eval_str("(count 9 (list 1 2))")) == 0, "count without a match");
+    TEST(gl_value_get_int(eval_str("(sum (list 1 2 3))")) == 6, "sum adds");
+    TEST(gl_value_get_int(eval_str("(sum nil)")) == 0, "sum of nil");
+    TEST(gl_value_get_bool(eval_str("(= (sum (list 1 2.5)) 3.5)")) == 1, "sum promotes to float");
+    TEST(gl_value_get_bool(
+             eval_str("(= (take-while (lambda (x) (< x 3)) (list 1 2 3 1)) (list 1 2))")) == 1,
+         "take-while keeps the matching prefix");
+    TEST(eval_str("(take-while (lambda (x) (< x 0)) (list 1 2))")->type == GL_VAL_NIL,
+         "take-while with no match");
+    TEST(gl_value_get_bool(
+             eval_str("(= (drop-while (lambda (x) (< x 3)) (list 1 2 3 1)) (list 3 1))")) == 1,
+         "drop-while skips the matching prefix");
+    TEST(eval_str("(drop-while (lambda (x) t) (list 1 2))")->type == GL_VAL_NIL,
+         "drop-while dropping everything");
+
+    // strings.lisp
+    TEST(gl_value_get_bool(eval_str("(symbol? (string->symbol \"foo\"))")) == 1,
+         "string->symbol returns a symbol");
+    TEST(gl_value_get_bool(eval_str("(= (string->symbol \"foo\") 'foo)")) == 1,
+         "string->symbol names the symbol");
+    TEST(eval_expr("(string->symbol \"foo bar\")") == NULL, "string->symbol rejects two forms");
+    TEST(eval_expr("(string->symbol \"123\")") == NULL, "string->symbol rejects a number");
+    TEST(strcmp(gl_value_get_string(eval_str("(symbol->string 'foo)")), "foo") == 0,
+         "symbol->string returns the name");
+    TEST(eval_expr("(symbol->string \"foo\")") == NULL, "symbol->string rejects a string");
+    TEST(gl_value_get_bool(eval_str("(= (string->list \"abc\") (list \"a\" \"b\" \"c\"))")) == 1,
+         "string->list splits into characters");
+    TEST(eval_str("(string->list \"\")")->type == GL_VAL_NIL, "string->list of an empty string");
+    TEST(strcmp(gl_value_get_string(eval_str("(list->string (list \"a\" \"b\"))")), "ab") == 0,
+         "list->string joins characters");
+    TEST(strcmp(gl_value_get_string(eval_str("(list->string nil)")), "") == 0,
+         "list->string of nil");
+    TEST(eval_expr("(list->string (list 1))") == NULL, "list->string rejects non-strings");
+    TEST(gl_value_get_int(eval_str("(string-count \"banana\" \"a\")")) == 3, "string-count counts");
+    TEST(gl_value_get_int(eval_str("(string-count \"aaaa\" \"aa\")")) == 2,
+         "string-count does not overlap");
+    TEST(gl_value_get_int(eval_str("(string-count \"abc\" \"z\")")) == 0,
+         "string-count without a match");
+    TEST(eval_expr("(string-count \"abc\" \"\")") == NULL, "string-count rejects an empty needle");
+    TEST(gl_value_get_int(eval_str("(string-index-right \"abcabc\" \"bc\")")) == 4,
+         "string-index-right finds the last match");
+    TEST(eval_str("(string-index-right \"abc\" \"z\")")->type == GL_VAL_NIL,
+         "string-index-right without a match");
+    TEST(gl_value_get_int(eval_str("(string-index-right \"abc\" \"\")")) == 3,
+         "string-index-right of an empty needle");
+    TEST(strcmp(gl_value_get_string(eval_str("(string-capitalize \"hello world\")")),
+                "Hello World") == 0,
+         "string-capitalize upcases each word");
+    TEST(strcmp(gl_value_get_string(eval_str("(string-capitalize \"hELLO wORLD\")")),
+                "Hello World") == 0,
+         "string-capitalize downcases the rest");
+    TEST(gl_value_get_int(eval_str("(len (string-capitalize \"\"))")) == 0,
+         "string-capitalize of an empty string");
+
+    // math.lisp
+    TEST(gl_value_get_int(eval_str("(expt 2 10)")) == 1024, "expt of small integers");
+    TEST(gl_value_get_bool(eval_str("(bignum? (expt 2 100))")) == 1,
+         "expt of a large integer is a bignum");
+    TEST(gl_value_get_bool(eval_str("(= (expt 2 100) (* 1267650600228229401496703205376 1))")) == 1,
+         "expt is exact");
+    TEST(gl_value_get_int(eval_str("(expt 2 0)")) == 1, "expt of zero");
+    TEST(eval_expr("(expt 0 0)") == NULL, "expt of zero to zero fails");
+    TEST(gl_value_get_bool(eval_str("(= (expt 2 -1) 0.5)")) == 1, "expt of a negative power");
+    TEST(gl_value_get_int(eval_str("(isqrt 15)")) == 3, "isqrt floors");
+    TEST(gl_value_get_int(eval_str("(isqrt 16)")) == 4, "isqrt of a perfect square");
+    TEST(gl_value_get_int(eval_str("(isqrt 0)")) == 0, "isqrt of zero");
+    TEST(gl_value_get_bool(
+             eval_str("(= (isqrt (expt 1000000000000 10)) (expt 1000000000000 5))")) == 1,
+         "isqrt is exact for bignums");
+    TEST(eval_expr("(isqrt -1)") == NULL, "isqrt rejects a negative number");
+    TEST(eval_expr("(isqrt 2.0)") == NULL, "isqrt rejects a float");
+
+    // hash.lisp
+    TEST(eval_str("(set gaps-hash (hash))") != NULL, "create a hash for hash-has-key?");
+    TEST(eval_str("(hash-set gaps-hash \"a\" 1)") != NULL, "insert a hash key");
+    TEST(gl_value_get_bool(eval_str("(hash-has-key? gaps-hash \"a\")")) == 1,
+         "hash-has-key? finds a key");
+    TEST(gl_value_get_bool(eval_str("(hash-has-key? gaps-hash \"b\")")) == 0,
+         "hash-has-key? reports a missing key");
+
+    // to-list/to-array/to-vector already cover the vector and array converters.
+    TEST(gl_value_get_bool(eval_str("(= (to-list [1 2]) (list 1 2))")) == 1,
+         "to-list covers vector->list");
+    TEST(gl_value_get_bool(eval_str("(= (to-list (array 1 2)) (list 1 2))")) == 1,
+         "to-list covers array->list");
+    TEST(gl_value_get_bool(eval_str("(= (to-vector (list 1 2)) (vector 1 2))")) == 1,
+         "to-vector covers list->vector");
+    TEST(gl_value_get_bool(eval_str("(= (to-array [1 2]) (array 1 2))")) == 1,
+         "to-array covers vector->array");
+}
+
 // The list is longer than the evaluator's recursion limit, so these helpers have
 // to use loops: a recursive map or filter would stop with a depth error.
 void test_long_lists(void) {
@@ -3662,6 +3778,7 @@ int main(void) {
     test_std_strings();
     test_range();
     test_list_helpers();
+    test_stdlib_gaps();
     test_long_lists();
     test_stdlib_linearity();
     test_alist();

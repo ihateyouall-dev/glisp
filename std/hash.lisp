@@ -32,3 +32,6 @@
 of its arguments, and hash-merge passes every value through one."
   (assert (hash? table) "TABLE must be hashmap")
   (hash-merge table))
+
+(defconst hash-has-key? hash-has?
+  "Returns t when TABLE has an entry for KEY. Alias for hash-has?.")

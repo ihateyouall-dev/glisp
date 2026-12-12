@@ -15,6 +15,33 @@ copies; array, vector and cons share their arguments."
       nil
       (nth x (1- (len x)))))
 
+(defun last-pair (lst)
+  "Returns the last cons cell of LST. An improper list is allowed: its final
+cell is the last pair, and the atom in its cdr is left in place."
+  (assert (= (typeof lst) list-t) "LST must be a non-empty list")
+  (let ((cur lst))
+    (while (= (typeof (cdr cur)) list-t)
+      (set cur (cdr cur)))
+    cur))
+
+(defun nthcdr (lst count)
+  "Returns LST after skipping its first COUNT elements, sharing the remaining
+cells; a COUNT past the end gives nil."
+  (assert (int? count) "COUNT must be integer")
+  (drop lst count))
+
+(defun list-tail (lst count)
+  "Returns the sublist of LST after its first COUNT elements, sharing the
+remaining cells; a COUNT past the end gives nil."
+  (assert (int? count) "COUNT must be integer")
+  (drop lst count))
+
+(defun list-ref (lst index)
+  "Returns the element of LST at INDEX; a negative or too large INDEX is an
+error, as is an improper list that ends before INDEX."
+  (assert (int? index) "INDEX must be integer")
+  (nth lst index))
+
 (defun caar (x)
   (car (car x)))
 
@@ -60,6 +87,74 @@ copies; array, vector and cons share their arguments."
             (set cur nil))
           (set cur (cdr cur))))
     found))
+
+(defun remove (item lst)
+  "Returns a new list holding the elements of LST that are not = to ITEM.
+The comparison is the same one MEMBER uses; use FILTER for a predicate."
+  (let ((acc nil)
+        (cur lst))
+    (while (= (typeof cur) list-t)
+      (if (= (car cur) item)
+          nil
+          (set acc (cons (car cur) acc)))
+      (set cur (cdr cur)))
+    (if cur
+        (assert nil "remove: LST must be a proper list"))
+    (reverse acc)))
+
+(defun delete (item lst)
+  "Returns a new list holding the elements of LST that are not = to ITEM.
+GLisp calls receive copies of their collection arguments, so a destructive
+variant would not reach the caller's list; DELETE is therefore the same as
+REMOVE."
+  (remove item lst))
+
+(defun count (item lst)
+  "Returns how many elements of LST are = to ITEM, using MEMBER's comparison."
+  (let ((total 0)
+        (cur lst))
+    (while (= (typeof cur) list-t)
+      (if (= (car cur) item)
+          (set total (+ total 1)))
+      (set cur (cdr cur)))
+    (if cur
+        (assert nil "count: LST must be a proper list"))
+    total))
+
+(defun sum (lst)
+  "Returns the sum of the numbers in LST; an empty list sums to 0."
+  (let ((total 0)
+        (cur lst))
+    (while (= (typeof cur) list-t)
+      (set total (+ total (car cur)))
+      (set cur (cdr cur)))
+    (if cur
+        (assert nil "sum: LST must be a proper list"))
+    total))
+
+(defun take-while (pred lst)
+  "Returns the longest prefix of LST whose elements satisfy PRED."
+  (assert (function? pred) "PRED must be function")
+  (let ((acc nil)
+        (cur lst))
+    ;; The loop stops on the first element PRED rejects, so the remainder is
+    ;; never visited; an improper tail is still an error when it is reached.
+    (while (if (= (typeof cur) list-t) (pred (car cur)) nil)
+      (set acc (cons (car cur) acc))
+      (set cur (cdr cur)))
+    (if (and cur (not (= (typeof cur) list-t)))
+        (assert nil "take-while: LST must be a proper list"))
+    (reverse acc)))
+
+(defun drop-while (pred lst)
+  "Returns LST without the longest prefix whose elements satisfy PRED."
+  (assert (function? pred) "PRED must be function")
+  (let ((cur lst))
+    (while (if (= (typeof cur) list-t) (pred (car cur)) nil)
+      (set cur (cdr cur)))
+    (if (and cur (not (= (typeof cur) list-t)))
+        (assert nil "drop-while: LST must be a proper list"))
+    cur))
 
 (defun take (lst count)
   "Returns the first COUNT elements of LST as a new list."
