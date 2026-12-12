@@ -15,6 +15,7 @@
 #include <assert.h>
 #include <readline/history.h>
 #include <readline/readline.h>
+#include <readline/rlconf.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -221,6 +222,12 @@ int main(int argc, char **argv) {
 
     int interactive = __gl_stdin_is_interactive();
     int failed = 0;
+
+    // Enabling parentheses blinking if interactive
+    if (interactive) {
+        rl_initialize();
+        rl_variable_bind("blink-matching-paren", "on");
+    }
 
     while (1) {
         char *buffer = NULL;
