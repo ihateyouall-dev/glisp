@@ -4,9 +4,18 @@
   "Returns the index of the first occurrence of NEEDLE in HAYSTACK, or nil."
   (assert (string? haystack) "HAYSTACK must be string")
   (assert (string? needle) "NEEDLE must be string")
-  ;; The native search walks the haystack in place; comparing substrings at
-  ;; every position copied a needle-sized slice on each step.
-  (string-search haystack needle))
+  (cond
+    ((= (len needle) 0) 0)
+    (else
+     (let ((n (len haystack))
+           (m (len needle))
+           (i 0)
+           (found nil))
+       (while (and (<= (+ i m) n) (nil? found))
+         (if (= (substring haystack i (+ i m)) needle)
+             (set found i))
+         (set i (+ i 1)))
+       found))))
 
 (defun string-contains? (haystack needle)
   "Returns t when NEEDLE occurs in HAYSTACK, otherwise nil."
@@ -19,17 +28,19 @@
   (assert (string? string) "STRING must be string")
   (assert (string? separator) "SEPARATOR must be string")
   (assert (> (len separator) 0) "SEPARATOR must be non-empty")
-  ;; The native search finds each separator without copying a slice of the
-  ;; string at every position, and only the pieces are copied.
   (let ((n (len string))
         (m (len separator))
         (start 0)
-        (parts nil)
-        (found (string-search string separator 0)))
-    (while found
-      (set parts (cons (substring string start found) parts))
-      (set start (+ found m))
-      (set found (string-search string separator start)))
+        (i 0)
+        (parts nil))
+    (while (<= (+ i m) n)
+      (cond
+        ((= (substring string i (+ i m)) separator)
+         (set parts (cons (substring string start i) parts))
+         (set i (+ i m))
+         (set start i))
+        (else
+         (set i (+ i 1)))))
     (reverse (cons (substring string start n) parts))))
 
 (defun string-join (list separator)
@@ -92,18 +103,8 @@
   (assert (string? from) "FROM must be string")
   (assert (string? to) "TO must be string")
   (assert (> (len from) 0) "FROM must be non-empty")
-  ;; Build the output pieces directly: splitting first materializes every
-  ;; untouched piece and copies it a second time when the pieces are joined.
-  (let ((n (len string))
-        (m (len from))
-        (start 0)
-        (pieces nil)
-        (found (string-search string from 0)))
-    (while found
-      (set pieces (cons to (cons (substring string start found) pieces)))
-      (set start (+ found m))
-      (set found (string-search string from start)))
-    (apply string-append (reverse (cons (substring string start n) pieces)))))
+  ;; Splitting first avoids re-slicing the remainder on every occurrence.
+  (string-join (string-split string from) to))
 
 (defun string-whitespace? (string)
   "Returns t when STRING is one space, tab or newline character."
@@ -185,3 +186,96 @@
                        (substring normalized 0 (- n 1))
                        normalized)))
         (string-split body "\n"))))
+(defun string->symbol (string)
+  "Returns the symbol named STRING. The name has to be one that the reader
+accepts as a single bare symbol, so text with whitespace, parentheses, quotes
+or semicolons is rejected, as is any text that reads as a number."
+  (assert (string? string) "STRING must be string")
+  ;; READ parses without evaluating, which is the only way to build a symbol
+  ;; from text; the round trip also rejects a trailing form or a number.
+  (let ((value (read string)))
+    (assert (symbol? value) "STRING must name a symbol")
+    (assert (= (to-string value) string) "STRING must be exactly one symbol name")
+    value))
+
+(defun symbol->string (symbol)
+  "Returns the name of SYMBOL as a string."
+  (assert (symbol? symbol) "SYMBOL must be symbol")
+  (to-string symbol))
+
+(defun string->list (string)
+  "Returns a list of the one-character strings of STRING, in order."
+  (assert (string? string) "STRING must be string")
+  (let ((acc nil)
+        (i (- (len string) 1)))
+    (while (>= i 0)
+      (set acc (cons (get string i) acc))
+      (set i (- i 1)))
+    acc))
+
+(defun list->string (chars)
+  "Returns the concatenation of the strings in CHARS; every element must be a
+string, as in (list \"a\" \"b\")."
+  (assert (or (nil? chars) (list? chars)) "CHARS must be list")
+  (apply string-append chars))
+
+(defun string-count (haystack needle)
+  "Returns the number of non-overlapping occurrences of NEEDLE in HAYSTACK.
+NEEDLE must be non-empty; an absent NEEDLE counts zero."
+  (assert (string? haystack) "HAYSTACK must be string")
+  (assert (string? needle) "NEEDLE must be string")
+  (assert (> (len needle) 0) "NEEDLE must be non-empty")
+  (let ((n (len haystack))
+        (m (len needle))
+        (i 0)
+        (total 0))
+    ;; After a match the scan resumes past it, so "aa" occurs twice in "aaaa".
+    (while (<= (+ i m) n)
+      (if (= (substring haystack i (+ i m)) needle)
+          (progn
+            (set total (+ total 1))
+            (set i (+ i m)))
+          (set i (+ i 1))))
+    total))
+
+(defun string-index-right (haystack needle)
+  "Returns the index of the last occurrence of NEEDLE in HAYSTACK, or nil.
+An empty NEEDLE gives the length of HAYSTACK."
+  (assert (string? haystack) "HAYSTACK must be string")
+  (assert (string? needle) "NEEDLE must be string")
+  (let* ((n (len haystack))
+         (m (len needle))
+         (i (- n m))
+         (found nil))
+    (while (and (>= i 0) (nil? found))
+      (if (= (substring haystack i (+ i m)) needle)
+          (set found i))
+      (set i (- i 1)))
+    found))
+
+(defun %string-alnum? (ch)
+  "Returns t when CH is one ASCII letter or digit."
+  ;; A cased character changes under one of the case conversions. A digit is
+  ;; the only other character that string->number accepts on its own.
+  (or (not (= (string-upcase ch) (string-downcase ch)))
+      (number? (string->number ch))))
+
+(defun string-capitalize (string)
+  "Returns STRING with the first character of each word upcased and the rest
+downcased. Words are runs of ASCII letters and digits."
+  (assert (string? string) "STRING must be string")
+  (let ((n (len string))
+        (i 0)
+        (in-word nil)
+        (chars nil))
+    (while (< i n)
+      (let ((ch (get string i)))
+        (if (%string-alnum? ch)
+            (progn
+              (set chars (cons (if in-word (string-downcase ch) (string-upcase ch)) chars))
+              (set in-word t))
+            (progn
+              (set chars (cons ch chars))
+              (set in-word nil))))
+      (set i (+ i 1)))
+    (apply string-append (reverse chars))))
