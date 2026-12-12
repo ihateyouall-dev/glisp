@@ -1821,7 +1821,9 @@ GL_BUILTIN(assert) {
         gl_diagnostic_report_error(gl_make_error(GL_ASSERTION_FAIL, GL_FATAL, called_at, msg));
         return NULL;
     }
-    return gl_value_make_bool(1);
+    // Documented as returning nil, so a successful check leaves the form's
+    // value unremarkable instead of leaking the condition's truthiness.
+    return gl_value_make_nil();
 }
 
 GL_BUILTIN(sqrt) {
