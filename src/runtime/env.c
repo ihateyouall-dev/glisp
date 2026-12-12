@@ -82,6 +82,24 @@ static gl_value_table_t *__gl_env_functions(gl_env_t *env) {
 static void __gl_global_env_define_builtins(gl_env_t *env) {
     DEFINE_BUILTIN("exit", exit);
     DEFINE_BUILTIN("typeof", typeof);
+    DEFINE_BUILTIN("typeid?", typeid_p);
+    DEFINE_BUILTIN("instanceof?", instanceof);
+    DEFINE_BUILTIN("int?", int_p);
+    DEFINE_BUILTIN("bignum?", bignum_p);
+    DEFINE_BUILTIN("float?", float_p);
+    DEFINE_BUILTIN("number?", number_p);
+    DEFINE_BUILTIN("string?", string_p);
+    DEFINE_BUILTIN("symbol?", symbol_p);
+    DEFINE_BUILTIN("nil?", nil_p);
+    DEFINE_BUILTIN("function?", function_p);
+    DEFINE_BUILTIN("macro?", macro_p);
+    DEFINE_BUILTIN("list?", list_p);
+    DEFINE_BUILTIN("array?", array_p);
+    DEFINE_BUILTIN("vector?", vector_p);
+    DEFINE_BUILTIN("hash?", hash_p);
+    DEFINE_BUILTIN("collection?", collection_p);
+    DEFINE_BUILTIN("file?", file_p);
+    DEFINE_BUILTIN("type=", type_eq);
     DEFINE_BUILTIN("copy", copy);
 
     DEFINE_BUILTIN("+", add);

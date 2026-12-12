@@ -217,6 +217,27 @@ Dispatches a runtime directive.
 A failing `load` prints a diagnostic and aborts the current form instead of
 terminating the interpreter.
 
+### Type predicates
+
+Each predicate takes one value and returns `t` or `nil`. They are native
+builtins, so they are available even with `--no-stdlib`. `function?` and `type=`
+follow `typeof`: builtins and special forms count as functions.
+
+| Signature | Description |
+| :--- | :--- |
+| `(typeid? value)` | True when `value` is a typeid. |
+| `(instanceof? type value)` | True when `value` has the typeid `type`. The first argument must be a typeid; anything else raises an assertion error. |
+| `(int? value)`, `(bignum? value)`, `(float? value)`, `(number? value)` | Numeric predicates; `int?` and `number?` accept bignums. |
+| `(string? value)`, `(symbol? value)`, `(nil? value)` | Scalar predicates. |
+| `(function? value)` | True for functions, builtins, and special forms. |
+| `(macro? value)` | True for macro values. |
+| `(list? value)`, `(array? value)`, `(vector? value)`, `(hash? value)` | Collection predicates. |
+| `(collection? value)` | True for lists, arrays, and vectors. |
+| `(file? value)` | True for file handles. |
+| `(type= a b)` | True when `a` and `b` have the same `typeof`. |
+
+`null?` is a stdlib alias for `nil?`.
+
 ### Arithmetic
 
 | Signature | Description |

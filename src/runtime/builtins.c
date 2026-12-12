@@ -764,6 +764,139 @@ GL_BUILTIN(typeof) {
     return gl_value_make_typeid(NTH_VAL(0)->type);
 }
 
+// Builtins and special forms report as functions from typeof, so a predicate
+// compares the type a value presents to the language, not its storage tag.
+static gl_value_type_t __gl_value_effective_type(gl_value_t *val) {
+    if (val->type == GL_VAL_BUILTIN || val->type == GL_VAL_SPFORM) {
+        return GL_VAL_FUNCTION;
+    }
+    return val->type;
+}
+
+static gl_value_t *__gl_predicate_result(int matched) { return gl_value_make_bool(matched); }
+
+GL_BUILTIN(typeid_p) {
+    EXPECT_ARGS(1);
+
+    return __gl_predicate_result(NTH_VAL(0)->type == GL_VAL_TYPEID);
+}
+
+GL_BUILTIN(instanceof) {
+    EXPECT_ARGS(2);
+
+    gl_value_t *type = NTH_VAL(0);
+    if (type->type != GL_VAL_TYPEID) {
+        gl_diagnostic_report_error(
+            gl_make_error(GL_ASSERTION_FAIL, GL_FATAL, called_at, "TYPE must be typeid"));
+        return NULL;
+    }
+
+    return __gl_predicate_result(__gl_value_effective_type(NTH_VAL(1)) ==
+                                 gl_value_get_typeid(type));
+}
+
+GL_BUILTIN(int_p) {
+    EXPECT_ARGS(1);
+
+    gl_value_type_t type = NTH_VAL(0)->type;
+    return __gl_predicate_result(type == GL_VAL_INT || type == GL_VAL_BIGNUM);
+}
+
+GL_BUILTIN(bignum_p) {
+    EXPECT_ARGS(1);
+
+    return __gl_predicate_result(NTH_VAL(0)->type == GL_VAL_BIGNUM);
+}
+
+GL_BUILTIN(float_p) {
+    EXPECT_ARGS(1);
+
+    return __gl_predicate_result(NTH_VAL(0)->type == GL_VAL_FLOAT);
+}
+
+GL_BUILTIN(number_p) {
+    EXPECT_ARGS(1);
+
+    gl_value_type_t type = NTH_VAL(0)->type;
+    return __gl_predicate_result(type == GL_VAL_INT || type == GL_VAL_BIGNUM ||
+                                 type == GL_VAL_FLOAT);
+}
+
+GL_BUILTIN(string_p) {
+    EXPECT_ARGS(1);
+
+    return __gl_predicate_result(NTH_VAL(0)->type == GL_VAL_STRING);
+}
+
+GL_BUILTIN(symbol_p) {
+    EXPECT_ARGS(1);
+
+    return __gl_predicate_result(NTH_VAL(0)->type == GL_VAL_SYMBOL);
+}
+
+GL_BUILTIN(nil_p) {
+    EXPECT_ARGS(1);
+
+    return __gl_predicate_result(NTH_VAL(0)->type == GL_VAL_NIL);
+}
+
+GL_BUILTIN(function_p) {
+    EXPECT_ARGS(1);
+
+    return __gl_predicate_result(__gl_value_effective_type(NTH_VAL(0)) == GL_VAL_FUNCTION);
+}
+
+GL_BUILTIN(macro_p) {
+    EXPECT_ARGS(1);
+
+    return __gl_predicate_result(NTH_VAL(0)->type == GL_VAL_MACRO);
+}
+
+GL_BUILTIN(list_p) {
+    EXPECT_ARGS(1);
+
+    return __gl_predicate_result(NTH_VAL(0)->type == GL_VAL_CONS);
+}
+
+GL_BUILTIN(array_p) {
+    EXPECT_ARGS(1);
+
+    return __gl_predicate_result(NTH_VAL(0)->type == GL_VAL_ARRAY);
+}
+
+GL_BUILTIN(vector_p) {
+    EXPECT_ARGS(1);
+
+    return __gl_predicate_result(NTH_VAL(0)->type == GL_VAL_VECTOR);
+}
+
+GL_BUILTIN(hash_p) {
+    EXPECT_ARGS(1);
+
+    return __gl_predicate_result(NTH_VAL(0)->type == GL_VAL_HASHMAP);
+}
+
+GL_BUILTIN(collection_p) {
+    EXPECT_ARGS(1);
+
+    gl_value_type_t type = NTH_VAL(0)->type;
+    return __gl_predicate_result(type == GL_VAL_CONS || type == GL_VAL_ARRAY ||
+                                 type == GL_VAL_VECTOR);
+}
+
+GL_BUILTIN(file_p) {
+    EXPECT_ARGS(1);
+
+    return __gl_predicate_result(NTH_VAL(0)->type == GL_VAL_FILE);
+}
+
+GL_BUILTIN(type_eq) {
+    EXPECT_ARGS(2);
+
+    return __gl_predicate_result(__gl_value_effective_type(NTH_VAL(0)) ==
+                                 __gl_value_effective_type(NTH_VAL(1)));
+}
+
 // Collections are mutable by reference, so assigning one to another name makes
 // both names point at the same cells; a copy is the way to get an independent one.
 GL_BUILTIN(copy) {

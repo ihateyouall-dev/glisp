@@ -93,7 +93,7 @@ the natural tool for constructing code in macros.
 | file | `file-t` | `*stdout*` | I/O handle |
 
 `typeof` returns a typeid, which can be compared with `=` or tested with the
-predicates from `std/types.lisp` (`int?`, `string?`, `list?`, ...).
+native predicates (`int?`, `string?`, `list?`, ...).
 
 Floats print in their shortest form with fifteen significant digits: `1.5`,
 `3.14`, `0.3`. An integral float keeps its type visible as `1.0`, and a value

@@ -1411,6 +1411,184 @@ void test_std_predicates(void) {
     TEST(gl_value_get_bool(eval_str("(type= int-t float-t)")) == 1,
          "type= compares the type of its arguments, so two typeids match");
     TEST(gl_value_get_bool(eval_str("(null? nil)")) == 1, "null? alias");
+
+    TEST(gl_value_get_bool(eval_str("(number? (/ 1.0 0.0))")) == 1, "number? of infinity");
+    TEST(gl_value_get_bool(eval_str("(number? (pow 10 40))")) == 1, "number? of a large float");
+    TEST(gl_value_get_bool(eval_str("(number? \"x\")")) == 0, "number? of a string");
+    TEST(gl_value_get_bool(eval_str("(number? 123456789012345678901234567890)")) == 1,
+         "number? of a bignum");
+
+    // The native predicates must answer for every value kind, not only the
+    // common case, so this matrix sweeps each predicate over one value of every
+    // kind. The masks say which kinds a predicate must accept.
+    enum {
+        PRED_NIL = 1u << 0,
+        PRED_INT = 1u << 1,
+        PRED_BIGNUM = 1u << 2,
+        PRED_FLOAT = 1u << 3,
+        PRED_SYMBOL = 1u << 4,
+        PRED_STRING = 1u << 5,
+        PRED_CONS = 1u << 6,
+        PRED_ARRAY = 1u << 7,
+        PRED_VECTOR = 1u << 8,
+        PRED_HASHMAP = 1u << 9,
+        PRED_BUILTIN = 1u << 10,
+        PRED_FUNCTION = 1u << 11,
+        PRED_SPECFORM = 1u << 12,
+        PRED_MACRO = 1u << 13,
+        PRED_TYPEID = 1u << 14,
+        PRED_FILE = 1u << 15
+    };
+
+    typedef struct {
+        const char *expr;
+        const char *kind;
+        const char *typeid;
+        unsigned mask;
+    } predicate_value_t;
+
+    typedef struct {
+        const char *name;
+        unsigned mask;
+    } predicate_case_t;
+
+    const predicate_value_t values[] = {
+        {"nil", "nil", "nil-t", PRED_NIL},
+        {"1", "int", "int-t", PRED_INT},
+        {"123456789012345678901234567890", "bignum", "bignum-t", PRED_BIGNUM},
+        {"1.5", "float", "float-t", PRED_FLOAT},
+        {"'x", "symbol", "symbol-t", PRED_SYMBOL},
+        {"\"x\"", "string", "string-t", PRED_STRING},
+        {"(list 1)", "list", "list-t", PRED_CONS},
+        {"[1]", "array", "array-t", PRED_ARRAY},
+        {"{1}", "vector", "vector-t", PRED_VECTOR},
+        {"(hash)", "hashmap", "hashmap-t", PRED_HASHMAP},
+        {"car", "builtin", "function-t", PRED_BUILTIN},
+        {"(lambda (x) x)", "function", "function-t", PRED_FUNCTION},
+        {"defun", "special form", "function-t", PRED_SPECFORM},
+        {"predicate-test-macro", "macro", "macro-t", PRED_MACRO},
+        {"int-t", "typeid", "typeid-t", PRED_TYPEID},
+        {"*stdout*", "file", "file-t", PRED_FILE},
+    };
+
+    const predicate_case_t predicates[] = {
+        {"typeid?", PRED_TYPEID},
+        {"int?", PRED_INT | PRED_BIGNUM},
+        {"bignum?", PRED_BIGNUM},
+        {"float?", PRED_FLOAT},
+        {"number?", PRED_INT | PRED_BIGNUM | PRED_FLOAT},
+        {"string?", PRED_STRING},
+        {"symbol?", PRED_SYMBOL},
+        {"nil?", PRED_NIL},
+        {"function?", PRED_FUNCTION | PRED_BUILTIN | PRED_SPECFORM},
+        {"macro?", PRED_MACRO},
+        {"list?", PRED_CONS},
+        {"array?", PRED_ARRAY},
+        {"vector?", PRED_VECTOR},
+        {"hash?", PRED_HASHMAP},
+        {"collection?", PRED_CONS | PRED_ARRAY | PRED_VECTOR},
+        {"file?", PRED_FILE},
+    };
+
+    TEST(eval_str("(defmacro predicate-test-macro () 1)") != NULL,
+         "define a macro for the predicate matrix");
+
+    const size_t value_count = sizeof(values) / sizeof(values[0]);
+    const size_t predicate_count = sizeof(predicates) / sizeof(predicates[0]);
+
+    for (size_t p = 0; p < predicate_count; ++p) {
+        int all = 1;
+        char failure[160] = "";
+        for (size_t v = 0; v < value_count; ++v) {
+            char src[192];
+            snprintf(src, sizeof(src), "(%s %s)", predicates[p].name, values[v].expr);
+            gl_value_t *res = eval_str(src);
+            int expected = (predicates[p].mask & values[v].mask) != 0;
+            if (res == NULL || gl_value_get_bool(res) != expected) {
+                all = 0;
+                snprintf(failure, sizeof(failure), " (first mismatch: %s on %s)",
+                         predicates[p].name, values[v].kind);
+                break;
+            }
+        }
+        char msg[224];
+        snprintf(msg, sizeof(msg), "%s answers for every value kind%s", predicates[p].name,
+                 all ? "" : failure);
+        TEST(all, msg);
+    }
+
+    int all = 1;
+    char failure[160] = "";
+    for (size_t v = 0; v < value_count; ++v) {
+        char src[192];
+        snprintf(src, sizeof(src), "(instanceof? %s %s)", values[v].typeid, values[v].expr);
+        gl_value_t *res = eval_str(src);
+        if (res == NULL || gl_value_get_bool(res) != 1) {
+            all = 0;
+            snprintf(failure, sizeof(failure), " (first mismatch: %s)", values[v].kind);
+            break;
+        }
+    }
+    char msg[224];
+    snprintf(msg, sizeof(msg), "instanceof? matches every value kind's typeid%s",
+             all ? "" : failure);
+    TEST(all, msg);
+
+    all = 1;
+    failure[0] = '\0';
+    for (size_t v = 0; v < value_count; ++v) {
+        char src[192];
+        snprintf(src, sizeof(src), "(instanceof? string-t %s)", values[v].expr);
+        gl_value_t *res = eval_str(src);
+        int expected = values[v].mask == PRED_STRING;
+        if (res == NULL || gl_value_get_bool(res) != expected) {
+            all = 0;
+            snprintf(failure, sizeof(failure), " (first mismatch: %s)", values[v].kind);
+            break;
+        }
+    }
+    snprintf(msg, sizeof(msg), "instanceof? rejects every other value kind%s", all ? "" : failure);
+    TEST(all, msg);
+
+    all = 1;
+    failure[0] = '\0';
+    for (size_t v = 0; v < value_count; ++v) {
+        char src[192];
+        snprintf(src, sizeof(src), "(type= %s %s)", values[v].expr, values[v].expr);
+        gl_value_t *res = eval_str(src);
+        if (res == NULL || gl_value_get_bool(res) != 1) {
+            all = 0;
+            snprintf(failure, sizeof(failure), " (first mismatch: %s)", values[v].kind);
+            break;
+        }
+    }
+    snprintf(msg, sizeof(msg), "type= sees each value as its own type%s", all ? "" : failure);
+    TEST(all, msg);
+
+    all = 1;
+    failure[0] = '\0';
+    for (size_t v = 0; v < value_count; ++v) {
+        char src[192];
+        snprintf(src, sizeof(src), "(type= %s nil)", values[v].expr);
+        gl_value_t *res = eval_str(src);
+        int expected = values[v].mask == PRED_NIL;
+        if (res == NULL || gl_value_get_bool(res) != expected) {
+            all = 0;
+            snprintf(failure, sizeof(failure), " (first mismatch: %s)", values[v].kind);
+            break;
+        }
+    }
+    snprintf(msg, sizeof(msg), "type= separates nil from every other kind%s", all ? "" : failure);
+    TEST(all, msg);
+
+    TEST(gl_value_get_bool(eval_str("(type= car defun)")) == 1,
+         "type= treats builtins and special forms as functions");
+
+    char diag[512];
+    gl_value_t *bad_instance = eval_str_capture_stderr("(instanceof? \"x\" 5)", diag, sizeof(diag));
+    TEST(bad_instance == NULL, "instanceof? rejects a non-typeid argument");
+    TEST(strstr(diag, "TYPE must be typeid") != NULL,
+         "the instanceof? type error keeps its message");
 }
 
 void test_std_list_accessors(void) {

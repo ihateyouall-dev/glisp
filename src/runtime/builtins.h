@@ -64,6 +64,43 @@ GL_BUILTIN(le);
 // Return symbol representing type of arg
 GL_BUILTIN(typeof);
 
+// Type predicates
+GL_BUILTIN(typeid_p);
+
+GL_BUILTIN(instanceof);
+
+GL_BUILTIN(int_p);
+
+GL_BUILTIN(bignum_p);
+
+GL_BUILTIN(float_p);
+
+GL_BUILTIN(number_p);
+
+GL_BUILTIN(string_p);
+
+GL_BUILTIN(symbol_p);
+
+GL_BUILTIN(nil_p);
+
+GL_BUILTIN(function_p);
+
+GL_BUILTIN(macro_p);
+
+GL_BUILTIN(list_p);
+
+GL_BUILTIN(array_p);
+
+GL_BUILTIN(vector_p);
+
+GL_BUILTIN(hash_p);
+
+GL_BUILTIN(collection_p);
+
+GL_BUILTIN(file_p);
+
+GL_BUILTIN(type_eq);
+
 // Deep copy of any value
 GL_BUILTIN(copy);
 

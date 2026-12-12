@@ -220,19 +220,14 @@ is the way to sort entries: `(sort-by car (hash->alist map))`.
 
 ## types.lisp
 
+The type predicates (`typeid?`, `instanceof?`, the numeric, scalar, and
+collection predicates, and `type=`) are native builtins; see the
+[builtin reference](builtins.md#type-predicates). This file only keeps the
+`null?` alias.
+
 | Signature | Description |
 | :--- | :--- |
-| `(typeid? x)` | True when `x` is a typeid. |
-| `(instanceof? type x)` | True when `x` has the given typeid. |
-| `(int? x)`, `(bignum? x)`, `(float? x)`, `(number? x)` | Numeric predicates; `int?` also accepts bignums |
-| `(string? x)`, `(symbol? x)`, `(nil? x)` | Scalar predicates |
-| `(null? x)` | Alias for `nil?` |
-| `(function? x)` | True for functions, builtins, and special forms |
-| `(macro? x)` | True for macro values |
-| `(list? x)`, `(array? x)`, `(vector? x)` | Collection predicates |
-| `(collection? x)` | True for lists, arrays, and vectors |
-| `(file? x)` | True for file handles |
-| `(type= a b)` | True when `a` and `b` have the same typeid |
+| `(null? x)` | Alias for `nil?`. |
 
 ## io.lisp
 
