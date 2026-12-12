@@ -135,21 +135,26 @@
 (defun format (template &rest args)
   "Returns TEMPLATE with each {} replaced by the next argument converted with to-string."
   (assert (string? template) "TEMPLATE must be string")
-  ;; Collect the pieces and append once: growing ACC with string-append
-  ;; reallocates the whole result on every placeholder.
-  (let* ((pieces nil)
-         (rest-template template)
+  ;; Scan the template by index instead of reslicing its tail on every
+  ;; placeholder: substring copies the rest of the unit, so reslicing made the
+  ;; whole call quadratic in the template length.
+  (let* ((n (len template))
+         (pieces nil)
          (remaining args)
-         (at (string-index rest-template "{}")))
-    (while at
-      ;; Testing REMAINING directly avoids copying the argument list.
-      (assert remaining "Not enough arguments for format")
-      (set pieces (cons (to-string (car remaining))
-                        (cons (substring rest-template 0 at) pieces)))
-      (set rest-template (substring rest-template (+ at 2)))
-      (set remaining (cdr remaining))
-      (set at (string-index rest-template "{}")))
-    (apply string-append (reverse (cons rest-template pieces)))))
+         (start 0)
+         (i 0))
+    (while (< i (- n 1))
+      (if (and (= (get template i) "{") (= (get template (+ i 1)) "}"))
+          (progn
+            ;; Testing REMAINING directly avoids copying the argument list.
+            (assert remaining "Not enough arguments for format")
+            (set pieces (cons (to-string (car remaining))
+                              (cons (substring template start i) pieces)))
+            (set remaining (cdr remaining))
+            (set i (+ i 2))
+            (set start i))
+          (set i (+ i 1))))
+    (apply string-append (reverse (cons (substring template start n) pieces)))))
 
 (defun string-pad-left (string width)
   "Returns STRING right-aligned in WIDTH characters, padded with spaces on the left."

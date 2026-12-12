@@ -125,8 +125,11 @@ typedef struct gl_value_t {
   `_vector`, `_vector_from`. Integer and float values store their payload in
   the same block as the value, so they cost one allocation.
 - `gl_value_make_string` copies its argument. `gl_value_make_string_owned`
-  takes ownership of a `malloc`-allocated buffer and avoids the copy. A file
-  value keeps its own copy of the name, so the caller may release it.
+  takes ownership of a `malloc`-allocated buffer; the bytes are copied into a
+  length-tagged payload and the buffer is released. `gl_string_alloc` /
+  `gl_value_make_string_take` build that payload directly, and
+  `gl_value_string_length` reads its length in O(1). A file value keeps its own
+  copy of the name, so the caller may release it.
 - `GL_VAL_MACRO` shares the `gl_function_t` payload with `GL_VAL_FUNCTION`;
   use `gl_value_get_macro` to access it. Macros are not callable through
   `gl_call_function`/`apply`.

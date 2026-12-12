@@ -874,7 +874,7 @@ GL_BUILTIN(len) {
         gl_value_hashmap_t *map = val->val;
         return gl_value_make_int((int64_t)map->size);
     } else if (val->type == GL_VAL_STRING) {
-        return gl_value_make_int((int64_t)strlen((char *)val->val));
+        return gl_value_make_int((int64_t)gl_value_string_length((char *)val->val));
     } else if (val->type == GL_VAL_CONS) {
         int64_t count = 0;
         gl_value_t *cur = val;
@@ -931,7 +931,7 @@ GL_BUILTIN(get) {
         return *gl_value_vector_at(vec, (size_t)idx);
     } else if (coll->type == GL_VAL_STRING) {
         char *str = coll->val;
-        size_t slen = strlen(str);
+        size_t slen = gl_value_string_length(str);
         if ((size_t)idx >= slen) {
             __emit_index_error(arg_idx->location, idx, slen);
             return NULL;
@@ -1297,7 +1297,7 @@ GL_BUILTIN(string_append) {
     size_t total = 0;
     for (size_t i = 0; i < ARGC; ++i) {
         EXPECT_STRING(NTH_VAL(i));
-        size_t len = strlen(gl_value_get_string(NTH_VAL(i)));
+        size_t len = gl_value_string_length(gl_value_get_string(NTH_VAL(i)));
         if (len > SIZE_MAX - total) {
             gl_diagnostic_report_error(
                 gl_make_error(GL_OVERFLOW_ERROR, GL_ERROR, called_at, "String result is too long"));
@@ -1313,16 +1313,16 @@ GL_BUILTIN(string_append) {
 
     // Measure first, then copy once per argument; a strcat loop rescans the
     // prefix on every step.
-    char *buf = gl_xmalloc(total + 1);
+    char *buf = gl_string_alloc(total);
     size_t offset = 0;
     for (size_t i = 0; i < ARGC; ++i) {
-        size_t len = strlen(gl_value_get_string(NTH_VAL(i)));
+        size_t len = gl_value_string_length(gl_value_get_string(NTH_VAL(i)));
         memcpy(buf + offset, gl_value_get_string(NTH_VAL(i)), len);
         offset += len;
     }
     buf[offset] = '\0';
 
-    return gl_value_make_string_owned(buf);
+    return gl_value_make_string_take(buf);
 }
 
 // Returns the bytes in [start, end); end defaults to the string length.
@@ -1333,7 +1333,7 @@ GL_BUILTIN(substring) {
     EXPECT_STRING(str_val);
 
     const char *str = gl_value_get_string(str_val);
-    int64_t len = (int64_t)strlen(str);
+    int64_t len = (int64_t)gl_value_string_length(str);
 
     EXPECT_INT(NTH_VAL(1));
     int64_t start = gl_value_get_int(NTH_VAL(1));
@@ -1354,11 +1354,11 @@ GL_BUILTIN(substring) {
     }
 
     size_t size = (size_t)(end - start);
-    char *buf = gl_xmalloc(size + 1);
+    char *buf = gl_string_alloc(size);
     memcpy(buf, str + start, size);
     buf[size] = '\0';
 
-    return gl_value_make_string_owned(buf);
+    return gl_value_make_string_take(buf);
 }
 
 GL_BUILTIN(string_upcase) {
@@ -1367,12 +1367,15 @@ GL_BUILTIN(string_upcase) {
     gl_value_t *val = NTH_VAL(0);
     EXPECT_STRING(val);
 
-    char *buf = gl_xstrdup(gl_value_get_string(val));
+    const char *str = gl_value_get_string(val);
+    size_t len = gl_value_string_length(str);
+    char *buf = gl_string_alloc(len);
+    memcpy(buf, str, len + 1);
     for (char *p = buf; *p != '\0'; ++p) {
         *p = (char)toupper((unsigned char)*p);
     }
 
-    return gl_value_make_string_owned(buf);
+    return gl_value_make_string_take(buf);
 }
 
 GL_BUILTIN(string_downcase) {
@@ -1381,12 +1384,15 @@ GL_BUILTIN(string_downcase) {
     gl_value_t *val = NTH_VAL(0);
     EXPECT_STRING(val);
 
-    char *buf = gl_xstrdup(gl_value_get_string(val));
+    const char *str = gl_value_get_string(val);
+    size_t len = gl_value_string_length(str);
+    char *buf = gl_string_alloc(len);
+    memcpy(buf, str, len + 1);
     for (char *p = buf; *p != '\0'; ++p) {
         *p = (char)tolower((unsigned char)*p);
     }
 
-    return gl_value_make_string_owned(buf);
+    return gl_value_make_string_take(buf);
 }
 
 // Follows the reader's number syntax: an optional '-', digits, and an optional
