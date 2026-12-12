@@ -591,6 +591,35 @@ void test_math_audit_fixes(void) {
     TEST(gl_value_get_bool(eval_str("(approx= (asinh (pow 10.0 100)) 230.95165647996452)")) == 1,
          "asinh does not overflow for a huge argument");
 
+    // A NaN input must neither reach a domain assertion nor the sign-mirroring
+    // recursion: every inverse hyperbolic function returns NaN for NaN.
+    TEST(gl_value_get_bool(eval_str("(not (= (asinh (/ 0.0 0.0)) (asinh (/ 0.0 0.0))))")) == 1,
+         "asinh of NaN is NaN");
+    TEST(gl_value_get_bool(eval_str("(not (= (acosh (/ 0.0 0.0)) (acosh (/ 0.0 0.0))))")) == 1,
+         "acosh of NaN is NaN");
+    TEST(gl_value_get_bool(eval_str("(not (= (atanh (/ 0.0 0.0)) (atanh (/ 0.0 0.0))))")) == 1,
+         "atanh of NaN is NaN");
+    TEST(gl_value_get_bool(eval_str("(not (= (acoth (/ 0.0 0.0)) (acoth (/ 0.0 0.0))))")) == 1,
+         "acoth of NaN is NaN");
+    TEST(gl_value_get_bool(eval_str("(not (= (asech (/ 0.0 0.0)) (asech (/ 0.0 0.0))))")) == 1,
+         "asech of NaN is NaN");
+    TEST(gl_value_get_bool(eval_str("(not (= (acsch (/ 0.0 0.0)) (acsch (/ 0.0 0.0))))")) == 1,
+         "acsch of NaN is NaN");
+
+    // The infinities take their limits instead of asserting or overflowing.
+    TEST(gl_value_get_bool(eval_str("(= (asinh (/ -1.0 0.0)) (/ -1.0 0.0))")) == 1,
+         "asinh of negative infinity is negative infinity");
+    TEST(gl_value_get_bool(eval_str("(= (acosh (/ 1.0 0.0)) (/ 1.0 0.0))")) == 1,
+         "acosh of positive infinity is positive infinity");
+    TEST(gl_value_get_bool(eval_str("(not (= (acosh (/ -1.0 0.0)) (acosh (/ -1.0 0.0))))")) == 1,
+         "acosh of negative infinity is NaN");
+    TEST(gl_value_get_bool(eval_str("(not (= (atanh (/ 1.0 0.0)) (atanh (/ 1.0 0.0))))")) == 1,
+         "atanh of infinity is NaN");
+    TEST(gl_value_get_bool(eval_str("(= (asech (/ 1.0 0.0)) 0.0)")) == 1,
+         "asech of positive infinity is zero");
+    TEST(gl_value_get_bool(eval_str("(= (acsch (/ 1.0 0.0)) 0.0)")) == 1,
+         "acsch of positive infinity is zero");
+
     TEST(gl_value_get_bool(eval_str("(= (rem 5.0 (/ 1.0 0.0)) 5.0)")) == 1,
          "rem with an infinite divisor");
     TEST(gl_value_get_bool(eval_str("(= (mod 5.0 (/ 1.0 0.0)) 5.0)")) == 1,
@@ -642,6 +671,10 @@ void test_math_audit_fixes(void) {
          "a function prints with a tag");
     TEST(strcmp(gl_value_get_string(eval_str("(to-string (/ 1.0 0.0))")), "inf") == 0,
          "an infinity prints without a fractional suffix");
+    TEST(strcmp(gl_value_get_string(eval_str("(to-string (/ -1.0 0.0))")), "-inf") == 0,
+         "a negative infinity prints as -inf");
+    TEST(strcmp(gl_value_get_string(eval_str("(to-string (/ 0.0 0.0))")), "nan") == 0,
+         "NaN prints as nan");
     TEST(gl_value_get_bool(eval_str("(not (string-ends-with? (to-string (/ 0.0 0.0)) \".0\"))")) ==
              1,
          "NaN prints without a fractional suffix");
@@ -1081,6 +1114,24 @@ void test_bignum_arithmetic(void) {
          "remainder keeps bignum precision");
     TEST(gl_value_get_int(eval_str("(gcd (factorial 100) (- (factorial 100) 1))")) == 1,
          "gcd handles bignums");
+    TEST(gl_value_get_bool(eval_str("(= (gcd (factorial 30) (factorial 29)) (factorial 29))")) == 1,
+         "gcd of bignums does not overflow");
+    TEST(gl_value_get_bool(eval_str("(= (lcm (factorial 30) (factorial 29)) (factorial 30))")) == 1,
+         "lcm of bignums does not overflow");
+    TEST(__gl_has_text(
+             eval_str("(lcm 100000000000000000000000000000 40000000000000000000000000000)"),
+             "200000000000000000000000000000"),
+         "lcm of large integers stays exact");
+    TEST(__gl_has_text(eval_str("(factorial 30)"), "265252859812191058636308480000000"),
+         "factorial of 30 is an exact bignum");
+    TEST(gl_value_get_bool(eval_str("(= (min 340282366920938463463374607431768211456 5) 5)")) == 1,
+         "min compares a bignum exactly");
+    TEST(gl_value_get_bool(eval_str("(= (max 340282366920938463463374607431768211456 5) "
+                                    "340282366920938463463374607431768211456)")) == 1,
+         "max returns the bignum above the int range");
+    TEST(gl_value_get_bool(eval_str("(= (min (- 0 340282366920938463463374607431768211456) 5) "
+                                    "(- 0 340282366920938463463374607431768211456))")) == 1,
+         "min keeps the negative bignum");
     TEST(__gl_has_text(eval_str("(string->number \"9223372036854775808\")"), "9223372036854775808"),
          "string->number produces bignums");
     TEST(__gl_has_text(eval_str("(string->number \"-9223372036854775809\")"),

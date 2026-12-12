@@ -294,49 +294,75 @@
 (defun asinh (x)
   (assert (number? x) "X must be number")
   ;; The formula cancels for negative X (x + sqrt(x^2+1) loses all precision),
-  ;; so it is only used on the positive side and mirrored by oddness.
-  (if (< x 0)
-      (- (asinh (- x)))
-      (cond
-        ;; log(1 + x) keeps no significant digit of a tiny X.
-        ((< x 0.001)
-         (let ((xx (* x x)))
-           (* (float x) (- 1.0 (* xx (- (/ 1.0 6.0) (* xx (/ 3.0 40.0))))))))
-        ;; x * x overflows for huge X, where the result is log(2x). The
-        ;; threshold is written out because the reader has no exponent syntax.
-        ((> x 1000000000000000000.0) (+ (log x) (log 2.0)))
-        (else (log (+ x (sqrt (+ (* x x) 1))))))))
+  ;; so it is only used on the positive side and mirrored by oddness. NaN is
+  ;; neither positive nor negative, so it is passed through before the
+  ;; comparisons: recursing on it would never terminate.
+  (if (not (finite? x))
+      x
+      (if (< x 0)
+          (- (asinh (- x)))
+          (cond
+            ;; log(1 + x) keeps no significant digit of a tiny X.
+            ((< x 0.001)
+             (let ((xx (* x x)))
+               (* (float x) (- 1.0 (* xx (- (/ 1.0 6.0) (* xx (/ 3.0 40.0))))))))
+            ;; x * x overflows for huge X, where the result is log(2x). The
+            ;; threshold is written out because the reader has no exponent syntax.
+            ((> x 1000000000000000000.0) (+ (log x) (log 2.0)))
+            (else (log (+ x (sqrt (+ (* x x) 1)))))))))
 
 (defun acosh (x)
-  (assert (and (number? x) (>= x 1)) "X must be >= 1")
-  ;; x * x overflows for huge X, where the result is log(2x).
-  (if (> x 1000000000000000000.0)
-      (+ (log x) (log 2.0))
-      (log (+ x (sqrt (- (* x x) 1))))))
+  (assert (and (number? x) (or (not (finite? x)) (>= x 1))) "X must be >= 1")
+  ;; NaN and negative infinity are outside the real domain; positive infinity
+  ;; is its own result. The comparisons above cannot decide either, so they are
+  ;; handled before the formula.
+  (if (not (finite? x))
+      (if (> x 0) x (/ 0.0 0.0))
+      ;; x * x overflows for huge X, where the result is log(2x).
+      (if (> x 1000000000000000000.0)
+          (+ (log x) (log 2.0))
+          (log (+ x (sqrt (- (* x x) 1)))))))
 
 (defun atanh (x)
-  (assert (and (number? x) (< (abs x) 1.0)) "X must be in range (-1, 1)")
-  (if (< (abs x) 0.001)
-      ;; log(1 + 2x) keeps no significant digit of a tiny X.
-      (let ((xx (* x x)))
-        (* (float x) (+ 1.0 (* xx (+ (/ 1.0 3.0) (* xx (+ (/ 1.0 5.0) (/ xx 7.0))))))))
-      (* 0.5 (log (/ (+ 1 x) (- 1 x))))))
+  (assert (and (number? x) (or (not (finite? x)) (< (abs x) 1.0)))
+          "X must be in range (-1, 1)")
+  ;; An infinity is outside the domain and NaN is unordered; both are NaN.
+  (if (not (finite? x))
+      (/ 0.0 0.0)
+      (if (< (abs x) 0.001)
+          ;; log(1 + 2x) keeps no significant digit of a tiny X.
+          (let ((xx (* x x)))
+            (* (float x) (+ 1.0 (* xx (+ (/ 1.0 3.0) (* xx (+ (/ 1.0 5.0) (/ xx 7.0))))))))
+          (* 0.5 (log (/ (+ 1 x) (- 1 x)))))))
 
 (defun acoth (x)
-  (assert (and (number? x) (> (abs x) 1.0)) "X must satisfy |x| > 1")
-  ;; (x+1)/(x-1) rounds to 1 for huge X; the reciprocal form stays accurate.
-  (atanh (/ 1.0 x)))
+  (assert (and (number? x) (or (not (finite? x)) (> (abs x) 1.0)))
+          "X must satisfy |x| > 1")
+  ;; The reciprocal of an infinity is a zero (the true limit), and of NaN is
+  ;; NaN; neither reaches the logarithm below.
+  (if (not (finite? x))
+      (/ 1.0 x)
+      ;; (x+1)/(x-1) rounds to 1 for huge X; the reciprocal form stays accurate.
+      (atanh (/ 1.0 x))))
 
 (defun asech (x)
-  (assert (and (number? x) (> x 0) (<= x 1)) "X must be in range (0, 1]")
-  (if (> x 0.5)
-      ;; Factoring 1-x^2 avoids cancellation near one.
-      (atanh (sqrt (* (- 1.0 x) (+ 1.0 x))))
-      (- (log (+ 1.0 (sqrt (- 1.0 (* x x))))) (log x))))
+  (assert (and (number? x) (or (not (finite? x)) (and (> x 0) (<= x 1))))
+          "X must be in range (0, 1]")
+  ;; The reciprocal of positive infinity is zero; the other non-finite inputs
+  ;; are outside the domain and produce NaN.
+  (if (not (finite? x))
+      (if (> x 0) (/ 1.0 x) (/ 0.0 0.0))
+      (if (> x 0.5)
+          ;; Factoring 1-x^2 avoids cancellation near one.
+          (atanh (sqrt (* (- 1.0 x) (+ 1.0 x))))
+          (- (log (+ 1.0 (sqrt (- 1.0 (* x x))))) (log x)))))
 
 (defun acsch (x)
   (assert (and (number? x) (not (= x 0))) "X must be non-zero number")
-  ;; A tiny reciprocal overflows even though its logarithm remains finite.
-  (if (< (abs x) 0.000000000000000001)
-      (copysign (- (log 2.0) (log (abs x))) x)
-      (asinh (/ 1.0 x))))
+  ;; The reciprocal of an infinity is a signed zero, and NaN stays NaN.
+  (if (not (finite? x))
+      (if (= x x) (copysign 0.0 x) x)
+      ;; A tiny reciprocal overflows even though its logarithm remains finite.
+      (if (< (abs x) 0.000000000000000001)
+          (copysign (- (log 2.0) (log (abs x))) x)
+          (asinh (/ 1.0 x)))))
