@@ -1021,6 +1021,84 @@ void test_gc_stress_roots(void) {
          "add-to-list survives a collection");
 }
 
+void test_call_args_pool(void) {
+    // A 16-argument call fits one inline frame; a 17-argument call has to take
+    // the heap fallback. Both must bind every parameter in order.
+    eval_str("(defun pool-args16 (a b c d e f g h i j k l m n o p) "
+             "(list a b c d e f g h i j k l m n o p))");
+    TEST(gl_value_compare(eval_str("(pool-args16 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16)"),
+                          eval_str("(list 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16)")) == 0,
+         "a 16-argument call binds its arguments in order");
+
+    eval_str("(defun pool-args17 (a b c d e f g h i j k l m n o p q) "
+             "(list a b c d e f g h i j k l m n o p q))");
+    TEST(gl_value_compare(eval_str("(pool-args17 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17)"),
+                          eval_str("(list 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17)")) == 0,
+         "a 17-argument call falls back to the heap path");
+
+    eval_str("(defun pool-rest (&rest xs) xs)");
+    TEST(gl_value_compare(eval_str("(pool-rest 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16)"),
+                          eval_str("(list 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16)")) == 0,
+         "&rest collects 16 pooled arguments");
+    TEST(gl_value_get_int(
+             eval_str("(len (pool-rest 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17))")) == 17,
+         "&rest collects 17 arguments through the heap path");
+
+    // Arguments still evaluate left to right, and a nested call takes its own
+    // frame while the outer arguments are still being built.
+    eval_str("(defvar pool-order 0)");
+    eval_str("(defun pool-next () (set pool-order (+ pool-order 1)) pool-order)");
+    eval_str("(defun pool-pair (a b) (list a b))");
+    TEST(gl_value_compare(eval_str("(progn (set pool-order 0) "
+                                   "(pool-pair (pool-next) (pool-next)))"),
+                          eval_str("(list 1 2)")) == 0,
+         "pooled arguments are evaluated left to right");
+    eval_str("(defun pool-double (x) (* x 2))");
+    TEST(gl_value_get_int(eval_str("(pool-double (pool-double (pool-double 1)))")) == 8,
+         "nested calls take separate frames");
+
+    // More live frames than the pool holds: the fallback keeps the call correct.
+    eval_str("(defun pool-nest (n) (if (= n 0) 0 (pool-double (pool-nest (- n 1)))))");
+    TEST(gl_value_get_int(eval_str("(pool-nest 40)")) == 0,
+         "a call that outgrows the frame pool still works");
+
+    // A failed argument or body must release its frame, so the next call of
+    // another shape still binds the right values.
+    eval_str("(defun pool-fail () (undefined-pool-thing))");
+    int failed_calls = 0;
+    for (int i = 0; i < 8; ++i) {
+        if (eval_str("(pool-pair 1 (pool-fail))") == NULL) {
+            ++failed_calls;
+        }
+    }
+    TEST(failed_calls == 8, "a failing argument aborts every call");
+    TEST(gl_value_compare(eval_str("(pool-pair 3 4)"), eval_str("(list 3 4)")) == 0,
+         "a failed argument leaves no stale argument slots");
+
+    eval_str("(defun pool-body-fail (x) (undefined-pool-thing))");
+    TEST(eval_str("(pool-body-fail 1)") == NULL, "a failing body reports the call");
+    TEST(gl_value_get_int(eval_str("(pool-double 5)")) == 10,
+         "a failed body leaves no stale argument slots");
+
+    eval_str("(defun pool-tail (n acc) (if (= n 0) acc (pool-tail (- n 1) (+ acc 1))))");
+    TEST(gl_value_get_int(eval_str("(pool-tail 100 0)")) == 100,
+         "a tail call reuses the pooled argument path");
+
+    // 200000 calls must stay in bounded memory: the frame pool is fixed and a
+    // collection leaves no live values behind.
+    eval_str("(defvar pool-count 0)");
+    eval_str("(defun pool-inc (x) (+ x 1))");
+    eval_str("(pragma gc-collect)");
+    int64_t heap_before = gl_value_get_int(eval_str("(pragma gc-allocated)"));
+    TEST(gl_value_get_bool(eval_str("(progn (while (< pool-count 200000) "
+                                    "(set pool-count (pool-inc pool-count))) "
+                                    "(= pool-count 200000))")) == 1,
+         "200000 calls count correctly");
+    eval_str("(pragma gc-collect)");
+    int64_t heap_after = gl_value_get_int(eval_str("(pragma gc-allocated)"));
+    TEST(heap_after <= heap_before + 64, "200000 calls do not grow the heap");
+}
+
 void test_singletons(void) {
     gl_value_t *nil1 = gl_value_make_nil();
     gl_value_t *nil2 = gl_value_make_nil();
@@ -3977,6 +4055,7 @@ int main(void) {
     test_param_lifetime();
     test_file_name_owned();
     test_cli_argv();
+    test_call_args_pool();
 
     gl_destroy_memory_heap();
     return test_status;

@@ -1256,8 +1256,7 @@ GL_SPECIAL_FORM(pragma) {
     }
 
     gl_value_t *res = gl_dispatch_pragma(name_node->location, pragma_name, pragma_args);
-    gl_function_args_destroy(pragma_args);
-    free(pragma_args);
+    gl_eval_args_release(pragma_args);
     gl_gc_roots_release(root_mark);
     return res;
 }

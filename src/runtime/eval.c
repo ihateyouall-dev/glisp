@@ -193,41 +193,111 @@ static int __gl_eval_args_count(gl_ast_node_t *args, size_t *count) {
     return 0;
 }
 
+// A call needs an array of argument pointers plus one record per argument.
+// Making those inline in a fixed pool of frames keeps the common call free of
+// heap traffic; the pool is used as a stack because calls nest and always
+// finish in the reverse order they started. A call with more arguments than a
+// frame holds, or one nested past the pool, falls back to the heap path.
+#define GL_ARGS_INLINE_CAPACITY 16
+#define GL_ARGS_INLINE_FRAMES 32
+
+typedef struct {
+    gl_function_args_t args; /**< First member: a pooled pointer is a frame. */
+    gl_function_arg_t *ptrs[GL_ARGS_INLINE_CAPACITY];
+    gl_function_arg_t slots[GL_ARGS_INLINE_CAPACITY];
+} gl_args_frame_t;
+
+static gl_args_frame_t gl_args_frames[GL_ARGS_INLINE_FRAMES];
+static size_t gl_args_frame_depth = 0;
+
+static gl_args_frame_t *__gl_args_frame_acquire(size_t argc) {
+    if (argc > GL_ARGS_INLINE_CAPACITY || gl_args_frame_depth >= GL_ARGS_INLINE_FRAMES) {
+        return NULL;
+    }
+    return &gl_args_frames[gl_args_frame_depth++];
+}
+
+static int __gl_args_is_pooled(const gl_function_args_t *argv) {
+    uintptr_t addr = (uintptr_t)argv;
+    uintptr_t first = (uintptr_t)&gl_args_frames[0];
+    return addr >= first && addr < first + sizeof(gl_args_frames);
+}
+
+// Frees an argument array produced by gl_eval_args. A pooled array only clears
+// its slots: the frame is reused by the next call of this shape, so no argument
+// value or location may stay behind.
+void gl_eval_args_release(gl_function_args_t *argv) {
+    if (argv == NULL) {
+        return;
+    }
+
+    if (__gl_args_is_pooled(argv)) {
+        // gl_function_args_t is the first member of the frame.
+        gl_args_frame_t *frame = (gl_args_frame_t *)(void *)argv;
+        size_t argc = frame->args.size;
+        for (size_t i = 0; i < argc && i < GL_ARGS_INLINE_CAPACITY; ++i) {
+            frame->ptrs[i] = NULL;
+            frame->slots[i] = (gl_function_arg_t){0};
+        }
+        if (gl_args_frame_depth > 0 && &gl_args_frames[gl_args_frame_depth - 1].args == argv) {
+            --gl_args_frame_depth;
+        }
+        return;
+    }
+
+    gl_function_args_destroy(argv);
+    free(argv);
+}
+
 gl_function_args_t *gl_eval_args(gl_ast_node_t *args) {
     size_t argc = 0;
     if (!__gl_eval_args_count(args, &argc)) {
         return NULL;
     }
 
-    gl_function_args_t *res = malloc(sizeof(gl_function_args_t));
+    gl_args_frame_t *frame = __gl_args_frame_acquire(argc);
+    gl_function_args_t *res;
 
-    // If have no args, return empty array
-    if (args->type == GL_AST_NIL) {
-        res->size = 0;
-        res->data = NULL;
+    if (frame != NULL) {
+        res = &frame->args;
+        res->size = argc;
+        res->data = argc > 0 ? frame->ptrs : NULL;
+        // Inline slots are owned by the pool, so there is nothing to free.
+        res->destroy_fn = NULL;
+    } else {
+        res = malloc(sizeof(gl_function_args_t));
+        gl_function_args_init(res, argc, gl_function_arg_free);
+    }
+
+    // If we have no args, return the empty array
+    if (argc == 0) {
         return res;
     }
 
-    gl_ast_node_t *current = args;
-
-    gl_function_args_init(res, argc, gl_function_arg_free);
     // Arguments past a failing one are never filled, so the partial array is
     // zeroed to let the cleanup path free it safely.
-    if (argc > 0) {
-        memset(res->data, 0, sizeof(gl_function_arg_t *) * argc);
-    }
+    memset(res->data, 0, sizeof(gl_function_arg_t *) * argc);
 
-    current = args;
+    gl_ast_node_t *current = args;
     for (size_t i = 0; i < argc; ++i, current = current->value.cons.cdr) {
-        res->data[i] = malloc(sizeof(gl_function_arg_t));
-        res->data[i]->location = current->location;
-        res->data[i]->val = gl_eval(current->value.cons.car);
-        if (res->data[i]->val == NULL) {
-            gl_function_args_destroy(res);
-            free(res);
+        gl_function_arg_t *arg;
+        if (frame != NULL) {
+            arg = &frame->slots[i];
+            arg->val = NULL;
+            arg->location = current->location;
+            res->data[i] = arg;
+        } else {
+            res->data[i] = malloc(sizeof(gl_function_arg_t));
+            res->data[i]->location = current->location;
+            arg = res->data[i];
+        }
+
+        arg->val = gl_eval(current->value.cons.car);
+        if (arg->val == NULL) {
+            gl_eval_args_release(res);
             return NULL;
         }
-        gl_gc_push_root(res->data[i]->val);
+        gl_gc_push_root(arg->val);
     }
     return res;
 }
@@ -509,8 +579,7 @@ static gl_value_t *__gl_eval_tail_impl(gl_ast_node_t *node, size_t *chain) {
         }
         if (!__gl_arity_ok(function, argv)) {
             __gl_report_arity(function, head, argv);
-            gl_function_args_destroy(argv);
-            free(argv);
+            gl_eval_args_release(argv);
             gl_gc_roots_release(root_mark);
             return NULL;
         }
@@ -519,8 +588,7 @@ static gl_value_t *__gl_eval_tail_impl(gl_ast_node_t *node, size_t *chain) {
         gl_call_stack_push_call(func_val, head);
         int bound = __gl_define_function_args(function, argv, (gl_env_t *)gl_current_env()->val);
 
-        gl_function_args_destroy(argv);
-        free(argv);
+        gl_eval_args_release(argv);
         gl_gc_roots_release(root_mark);
         if (!bound) {
             return NULL;
@@ -829,8 +897,7 @@ static gl_value_t *__gl_eval_list(gl_ast_node_t *node, gl_value_t *func_val) {
         }
 
         gl_value_t *res = builtin(func_node->location, argv);
-        gl_function_args_destroy(argv);
-        free(argv);
+        gl_eval_args_release(argv);
         gl_gc_roots_release(root_mark);
         return res;
     }
@@ -862,8 +929,7 @@ static gl_value_t *__gl_eval_list(gl_ast_node_t *node, gl_value_t *func_val) {
                 gl_diagnostic_report_range_arity_error(func_node->location, function->min_args,
                                                        function->max_args, argv->size);
             }
-            gl_function_args_destroy(argv);
-            free(argv);
+            gl_eval_args_release(argv);
             gl_gc_roots_release(root_mark);
             return NULL;
         }
@@ -875,14 +941,12 @@ static gl_value_t *__gl_eval_list(gl_ast_node_t *node, gl_value_t *func_val) {
 
         if (!res) {
             gl_call_stack_print_stacktrace();
-            gl_function_args_destroy(argv);
-            free(argv);
+            gl_eval_args_release(argv);
             gl_gc_roots_release(root_mark);
             return NULL;
         }
         gl_call_stack_pop_call();
-        gl_function_args_destroy(argv);
-        free(argv);
+        gl_eval_args_release(argv);
         gl_gc_roots_release(root_mark);
         return res;
     }
