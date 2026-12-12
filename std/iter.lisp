@@ -14,19 +14,21 @@
 
 (defun map (f coll)
   "Applies F to each element of COLL, preserving its collection type."
+  ;; Dispatch on typeids: nil?, list?, vector? and friends are Lisp functions,
+  ;; so each call would deep-copy COLL before the first element is even visited.
   (cond
-    ((nil? coll)
+    ((= (typeof coll) nil-t)
      nil)
-    ((list? coll)
+    ((= (typeof coll) list-t)
      (let ((acc nil)
            (cur coll))
-       (while (and cur (= (typeof cur) list-t))
+       (while (= (typeof cur) list-t)
          (set acc (cons (f (car cur)) acc))
          (set cur (cdr cur)))
        (if cur
            (assert nil "map: COLL must be a proper list"))
        (reverse acc)))
-    ((vector? coll)
+    ((= (typeof coll) vector-t)
      (let ((res {})
            (i 0)
            (n (len coll)))
@@ -34,7 +36,7 @@
          (push res (f (get coll i)))
          (set i (+ i 1)))
        res))
-    ((array? coll)
+    ((= (typeof coll) array-t)
      (let ((vec {})
            (i 0)
            (n (len coll)))
@@ -42,7 +44,7 @@
          (push vec (f (get coll i)))
          (set i (+ i 1)))
        (apply array vec)))
-    ((string? coll)
+    ((= (typeof coll) string-t)
      (let ((acc nil)
            (i 0)
            (n (len coll)))
@@ -54,20 +56,21 @@
 
 (defun filter (pred coll)
   "Keeps elements of COLL for which PRED is true, preserving its type."
+  ;; Typeid dispatch avoids deep-copying COLL through the type predicates.
   (cond
-    ((nil? coll)
+    ((= (typeof coll) nil-t)
      nil)
-    ((list? coll)
+    ((= (typeof coll) list-t)
      (let ((acc nil)
            (cur coll))
-       (while (and cur (= (typeof cur) list-t))
+       (while (= (typeof cur) list-t)
          (if (pred (car cur))
              (set acc (cons (car cur) acc)))
          (set cur (cdr cur)))
        (if cur
            (assert nil "filter: COLL must be a proper list"))
        (reverse acc)))
-    ((vector? coll)
+    ((= (typeof coll) vector-t)
      (let ((res {})
            (i 0)
            (n (len coll)))
@@ -77,7 +80,7 @@
                (push res item)))
          (set i (+ i 1)))
        res))
-    ((array? coll)
+    ((= (typeof coll) array-t)
      (let ((vec {})
            (i 0)
            (n (len coll)))
@@ -87,7 +90,7 @@
                (push vec item)))
          (set i (+ i 1)))
        (apply array vec)))
-    ((string? coll)
+    ((= (typeof coll) string-t)
      (let ((res {})
            (i 0)
            (n (len coll)))
@@ -101,10 +104,10 @@
 
 (defun reduce (f coll init)
   "Left fold of F over COLL starting from INIT."
-  (if (or (list? coll) (nil? coll))
+  (if (= (typeof coll) list-t)
       (let ((acc init)
             (cur coll))
-        (while (and cur (= (typeof cur) list-t))
+        (while (= (typeof cur) list-t)
           (set acc (f acc (car cur)))
           (set cur (cdr cur)))
         (if cur
@@ -120,9 +123,9 @@
 
 (defun each (f coll)
   "Calls F for every element of COLL and returns nil."
-  (if (or (list? coll) (nil? coll))
+  (if (= (typeof coll) list-t)
       (let ((cur coll))
-        (while (and cur (= (typeof cur) list-t))
+        (while (= (typeof cur) list-t)
           (f (car cur))
           (set cur (cdr cur)))
         (if cur
@@ -135,20 +138,26 @@
 
 (defun any? (pred coll)
   "Returns t when at least one element of COLL satisfies PRED."
-  (if (or (list? coll) (nil? coll))
+  (if (= (typeof coll) list-t)
       (let ((cur coll)
             (found nil))
-        (while (and cur (not found) (= (typeof cur) list-t))
+        ;; The test is written out: AND re-expands on every element, and NOT is
+        ;; a Lisp call. Both would dominate a long list.
+        (while (if found nil (= (typeof cur) list-t))
           (if (pred (car cur))
               (set found t))
           (set cur (cdr cur)))
+        ;; A remainder means PRED matched early or the tail is improper. Only
+        ;; the second case is an error: a proper list may stop before its end.
         (if cur
-            (assert nil "any?: COLL must be a proper list"))
+            (if (= (typeof cur) list-t)
+                nil
+                (assert nil "any?: COLL must be a proper list")))
         found)
       (let ((i 0)
             (n (len coll))
             (found nil))
-        (while (and (< i n) (not found))
+        (while (if found nil (< i n))
           (if (pred (get coll i))
               (set found t))
           (set i (+ i 1)))
@@ -156,23 +165,27 @@
 
 (defun all? (pred coll)
   "Returns t when every element of COLL satisfies PRED."
-  (if (or (list? coll) (nil? coll))
+  (if (= (typeof coll) list-t)
       (let ((cur coll)
             (failed nil))
-        (while (and cur (not failed) (= (typeof cur) list-t))
-          (if (not (pred (car cur)))
+        (while (if failed nil (= (typeof cur) list-t))
+          (if (pred (car cur))
+              nil
               (set failed t))
           (set cur (cdr cur)))
+        ;; As in any?: an early failure leaves a proper remainder behind.
         (if cur
-            (assert nil "all?: COLL must be a proper list"))
+            (if (= (typeof cur) list-t)
+                nil
+                (assert nil "all?: COLL must be a proper list")))
         (not failed))
       (let ((i 0)
             (n (len coll))
             (failed nil))
-        (while (and (< i n) (not failed))
-          (if (not (pred (get coll i)))
-              (set failed t))
-          (set i (+ i 1)))
+        (while (if failed nil (< i n))
+          (if (pred (get coll i))
+              (set i (+ i 1))
+              (set failed t)))
         (not failed))))
 
 (defun sort-by (key coll)

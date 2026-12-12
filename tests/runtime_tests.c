@@ -1672,6 +1672,59 @@ void test_long_lists(void) {
          "all? over a long list");
 }
 
+// The collections below are run on 20000 elements: a quadratic loop would not
+// finish inside the suite, so correct results here are a linearity check too.
+void test_stdlib_linearity(void) {
+    TEST(eval_str("(set linear-list (range 0 20000))") != NULL, "build the 20000 element list");
+
+    // flatten: empty, nested, and improper inputs keep their documented shape.
+    TEST(eval_str("(flatten nil)")->type == GL_VAL_NIL, "flatten of nil is nil");
+    TEST(eval_str("(flatten (list (list)))")->type == GL_VAL_NIL,
+         "flatten of an empty nested list is nil");
+    TEST(gl_value_get_bool(
+             eval_str("(= (flatten (list 1 (list 2 (list 3 4)) 5)) (list 1 2 3 4 5))")) == 1,
+         "flatten keeps nested order");
+    TEST(gl_value_get_bool(eval_str("(= (flatten (cons 1 2)) (list 1 2))")) == 1,
+         "flatten keeps an improper tail");
+    TEST(gl_value_get_bool(eval_str("(= (flatten (list (cons 1 2) 3)) (list 1 2 3))")) == 1,
+         "flatten keeps an improper tail inside a list");
+    TEST(gl_value_get_int(eval_str("(len (flatten linear-list))")) == 20000,
+         "flatten stays linear over 20000 elements");
+
+    // map/filter/take/drop must walk the same 20000 element list without
+    // resegmenting or copying its remaining tail on every step.
+    TEST(gl_value_get_int(eval_str("(len (map identity linear-list))")) == 20000,
+         "map stays linear over 20000 elements");
+    TEST(gl_value_get_int(eval_str("(car (map identity (list 7 8)))")) == 7,
+         "map keeps the first element");
+    TEST(gl_value_get_int(eval_str("(len (filter (lambda (x) (> x 19998)) linear-list))")) == 1,
+         "filter stays linear over 20000 elements");
+    TEST(gl_value_get_int(eval_str("(len (take linear-list 20000))")) == 20000,
+         "take stays linear over 20000 elements");
+    TEST(gl_value_get_int(eval_str("(len (drop linear-list 10000))")) == 10000,
+         "drop stays linear over 20000 elements");
+
+    // any? and all? used to reject a proper list when the predicate stopped the
+    // walk before the end; the remainder is a proper list, not an improper tail.
+    TEST(gl_value_get_bool(eval_str("(any? even? (list 2 4 6))")) == 1,
+         "any? accepts a proper list that matches early");
+    TEST(gl_value_get_bool(eval_str("(all? odd? (list 1 3 5))")) == 1,
+         "all? accepts a proper list that fails early");
+
+    // The pad helpers repeat spaces by doubling, so a wide pad is linear.
+    TEST(gl_value_get_int(eval_str("(len (string-pad-left \"x\" 20000))")) == 20000,
+         "string-pad-left stays linear");
+    TEST(gl_value_get_int(eval_str("(len (string-pad-right \"x\" 20000))")) == 20000,
+         "string-pad-right stays linear");
+    TEST(strcmp(gl_value_get_string(eval_str("(get (string-pad-left \"x\" 20000) 19999)")), "x") ==
+             0,
+         "string-pad-left puts the text on the right");
+    TEST(strcmp(gl_value_get_string(eval_str("(get (string-pad-right \"x\" 20000) 0)")), "x") == 0,
+         "string-pad-right puts the text on the left");
+    TEST(strcmp(gl_value_get_string(eval_str("(string-pad-left \"abc\" 2)")), "abc") == 0,
+         "string-pad-left does not truncate");
+}
+
 void test_alist(void) {
     eval_str("(set sample-alist (list (cons \"a\" 1) (cons \"b\" 2)))");
 
@@ -2937,6 +2990,7 @@ int main(void) {
     test_range();
     test_list_helpers();
     test_long_lists();
+    test_stdlib_linearity();
     test_alist();
     test_hash_helpers();
     test_sort();
