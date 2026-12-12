@@ -3149,6 +3149,11 @@ void test_recursion(void) {
     TEST(gl_value_get_int(eval_str("(countdown 100)")) == 100, "bounded recursion works");
     TEST(eval_str("(countdown 1000000)") == NULL, "deep recursion reports an error");
 
+    TEST(eval_str("(assert t)")->type == GL_VAL_NIL, "a passing assert returns nil");
+    TEST(eval_str("(assert t \"message\")")->type == GL_VAL_NIL,
+         "a passing assert with a message returns nil");
+    TEST(gl_value_get_int(eval_str("(if (assert t) 1 2)")) == 2,
+         "a passing assert is nil, so it is not truthy");
     TEST(eval_str("(+ 1 (assert nil) 3)") == NULL, "argument after a failing one is cleaned up");
 
     eval_str("(defun count-down (n) (if (= n 0) 0 (count-down (- n 1))))");
