@@ -1414,6 +1414,20 @@ void test_strings(void) {
     TEST(__gl_has_text(eval_str("(string->number \"99999999999999999999999\")"),
                        "99999999999999999999999"),
          "string->number large integer becomes a bignum");
+
+    // String payloads carry their length, so get/len on a huge string stay O(1).
+    TEST(gl_value_get_int(eval_str("(len (string-repeat \"ab\" 60000))")) == 120000,
+         "len of a long string");
+    TEST(strcmp(gl_value_get_string(eval_str("(get (string-repeat \"ab\" 60000) 119999)")), "b") ==
+             0,
+         "get at the end of a long string");
+    TEST(gl_value_get_int(eval_str("(len (string-trim (string-repeat \" \" 50000)))")) == 0,
+         "trim scans a long run of spaces");
+    TEST(gl_value_get_int(eval_str("(len (format \"{}\" (string-repeat \"x\" 100000)))")) == 100000,
+         "format substitutes a long argument");
+    TEST(strcmp(gl_value_get_string(eval_str("(substring (string-repeat \"xy\" 50000) 99999)")),
+                "y") == 0,
+         "substring at the end of a long string");
 }
 
 void test_std_strings(void) {

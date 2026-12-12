@@ -228,13 +228,37 @@ gl_value_t *gl_value_make_cons_raw(gl_value_t *car, gl_value_t *cdr) {
     return res;
 }
 
-gl_value_t *gl_value_make_string(char *str) { return gl_value_make_string_owned(gl_xstrdup(str)); }
+// A string payload stores its byte length in a header just before the
+// characters. Allocation stays one block, the value header does not grow, and
+// indexing is O(1) instead of one strlen per access.
+char *gl_string_alloc(size_t len) {
+    unsigned char *block = gl_xmalloc(sizeof(size_t) + len + 1);
+    *(size_t *)block = len;
+    return (char *)block + sizeof(size_t);
+}
 
-gl_value_t *gl_value_make_string_owned(char *str) {
+size_t gl_value_string_length(const char *chars) {
+    return *(const size_t *)(chars - sizeof(size_t));
+}
+
+gl_value_t *gl_value_make_string_take(char *chars) {
     gl_value_t *res = malloc(sizeof(gl_value_t));
     res->type = GL_VAL_STRING;
-    res->val = str;
+    res->val = chars;
     gl_register_value(res);
+    return res;
+}
+
+gl_value_t *gl_value_make_string(const char *str) {
+    size_t len = strlen(str);
+    char *buf = gl_string_alloc(len);
+    memcpy(buf, str, len + 1);
+    return gl_value_make_string_take(buf);
+}
+
+gl_value_t *gl_value_make_string_owned(char *str) {
+    gl_value_t *res = gl_value_make_string(str);
+    free(str);
     return res;
 }
 
@@ -476,7 +500,13 @@ static gl_value_t *__gl_value_copy(gl_value_t *val, gl_copy_state_t *state) {
     case GL_VAL_CONS:
         res->val = calloc(1, sizeof(gl_value_cons_t));
         break;
-    case GL_VAL_STRING:
+    case GL_VAL_STRING: {
+        size_t len = gl_value_string_length((const char *)val->val);
+        char *buf = gl_string_alloc(len);
+        memcpy(buf, val->val, len + 1);
+        res->val = buf;
+        break;
+    }
     case GL_VAL_SYMBOL:
         res->val = strdup((char *)val->val);
         break;
@@ -652,8 +682,15 @@ void gl_value_destroy(gl_value_t **val) {
     case GL_VAL_FLOAT:
         // The payload is stored in the value block and is released with it.
         break;
-    case GL_VAL_TYPEID:
     case GL_VAL_STRING:
+        if ((*val)->val == NULL) {
+            break;
+        }
+        // The payload pointer skips the length header.
+        free((char *)(*val)->val - sizeof(size_t));
+        (*val)->val = NULL;
+        break;
+    case GL_VAL_TYPEID:
     case GL_VAL_SYMBOL:
         if ((*val)->val == NULL) {
             break;

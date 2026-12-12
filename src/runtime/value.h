@@ -87,10 +87,23 @@ gl_value_t *gl_value_from_ast(gl_ast_node_t *node);
 
 gl_value_t *gl_value_make_cons_raw(gl_value_t *car, gl_value_t *cdr);
 
-gl_value_t *gl_value_make_string(char *str);
+gl_value_t *gl_value_make_string(const char *str);
 
-/** Wraps a heap-allocated string, taking ownership of it instead of copying. */
+/**
+ * Wraps a heap-allocated string, taking ownership of it. The bytes are copied
+ * into a length-tagged payload so that indexing stays O(1), and the caller's
+ * buffer is released.
+ */
 gl_value_t *gl_value_make_string_owned(char *str);
+
+/** Allocates a string payload of @p len bytes plus the terminator for filling. */
+char *gl_string_alloc(size_t len);
+
+/** Wraps a payload from gl_string_alloc, taking ownership of it. */
+gl_value_t *gl_value_make_string_take(char *chars);
+
+/** Returns the byte length of a string payload in O(1). */
+size_t gl_value_string_length(const char *chars);
 
 gl_value_t *gl_value_make_nil(void);
 
