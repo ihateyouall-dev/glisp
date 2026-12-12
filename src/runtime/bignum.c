@@ -7,6 +7,8 @@
 
 #include <assert.h>
 #include <ctype.h>
+#include <float.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -137,7 +139,12 @@ char *gl_bignum_to_string(const gl_bignum_t *num) {
     }
     pos += (size_t)snprintf(buf + pos, cap - pos, "%u", (unsigned)num->limbs[num->size - 1]);
     for (size_t i = num->size - 1; i-- > 0;) {
-        pos += (size_t)snprintf(buf + pos, cap - pos, "%09u", (unsigned)num->limbs[i]);
+        uint32_t limb = num->limbs[i];
+        for (size_t j = GL_BIGNUM_LIMB_DIGITS; j-- > 0;) {
+            buf[pos + j] = (char)('0' + limb % 10);
+            limb /= 10;
+        }
+        pos += GL_BIGNUM_LIMB_DIGITS;
     }
     buf[pos] = '\0';
     return buf;
@@ -216,11 +223,30 @@ int gl_bignum_fits_int64(const gl_bignum_t *num, int64_t *out) {
 }
 
 long double gl_bignum_to_float(const gl_bignum_t *num) {
-    long double res = 0.0L;
-    for (size_t i = num->size; i-- > 0;) {
-        res = res * (long double)GL_BIGNUM_BASE + (long double)num->limbs[i];
+    if (num->size <= 2) {
+        uint64_t mag = num->limbs[0];
+        if (num->size == 2) {
+            mag += (uint64_t)num->limbs[1] * GL_BIGNUM_BASE;
+        }
+        long double res = (long double)mag;
+        return num->sign < 0 ? -res : res;
     }
-    return num->sign < 0 ? -res : res;
+    if (num->size == 3) {
+        uint64_t hi = (uint64_t)num->limbs[2] * GL_BIGNUM_BASE + num->limbs[1];
+        if (hi <= (UINT64_MAX - num->limbs[0]) / GL_BIGNUM_BASE) {
+            long double res = (long double)(hi * GL_BIGNUM_BASE + num->limbs[0]);
+            return num->sign < 0 ? -res : res;
+        }
+    }
+    if (num->size > (size_t)LDBL_MAX_10_EXP / GL_BIGNUM_LIMB_DIGITS + 1) {
+        return num->sign < 0 ? -HUGE_VALL : HUGE_VALL;
+    }
+
+    // Limb-wise float arithmetic rounds repeatedly, unlike a decimal literal.
+    char *digits = gl_bignum_to_string(num);
+    long double res = strtold(digits, NULL);
+    free(digits);
+    return res;
 }
 
 static gl_bignum_t *__gl_bignum_mag_add(const gl_bignum_t *lhs, const gl_bignum_t *rhs) {
@@ -300,13 +326,16 @@ gl_bignum_t *gl_bignum_add(const gl_bignum_t *lhs, const gl_bignum_t *rhs) {
 }
 
 gl_bignum_t *gl_bignum_sub(const gl_bignum_t *lhs, const gl_bignum_t *rhs) {
-    gl_bignum_t *neg = gl_bignum_neg(rhs);
-    gl_bignum_t *res = gl_bignum_add(lhs, neg);
-    gl_bignum_free(neg);
-    return res;
+    gl_bignum_t neg = *rhs;
+    neg.sign = -neg.sign;
+    return gl_bignum_add(lhs, &neg);
 }
 
 gl_bignum_t *gl_bignum_mul(const gl_bignum_t *lhs, const gl_bignum_t *rhs) {
+    if (lhs->sign == 0 || rhs->sign == 0) {
+        return __gl_bignum_zero();
+    }
+
     gl_bignum_t *res = __gl_bignum_alloc(lhs->size + rhs->size);
 
     for (size_t i = 0; i < lhs->size; ++i) {

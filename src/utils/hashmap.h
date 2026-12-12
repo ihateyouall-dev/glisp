@@ -8,6 +8,7 @@
 #include "alloc.h"
 #include "vector.h"
 
+#include <stdint.h>
 #include <string.h>
 
 /**
@@ -19,8 +20,6 @@
  * destroy callback passed to Name_init.
  */
 #define HASHMAP_DECLARE(T, Name)                                                                   \
-    static void (*Name##_destroy_fn)(T *) = NULL;                                                  \
-    static T (*Name##_copy_fn)(T) = NULL;                                                          \
     typedef struct {                                                                               \
         char *key;                                                                                 \
         T value;                                                                                   \
@@ -39,9 +38,9 @@
     void Name##_destroy(Name##_t *map);
 
 #define HASHMAP_DEFINE(T, Name)                                                                    \
-    static void Name##Entry_destroy(Name##Entry_t *entry) {                                        \
-        if (Name##_destroy_fn) {                                                                   \
-            Name##_destroy_fn(&entry->value);                                                      \
+    static void Name##Entry_destroy(Name##Entry_t *entry, void (*destroy_fn)(T *)) {               \
+        if (destroy_fn) {                                                                          \
+            destroy_fn(&entry->value);                                                             \
         }                                                                                          \
         free(entry->key);                                                                          \
     }                                                                                              \
@@ -55,17 +54,11 @@
         }                                                                                          \
         return res;                                                                                \
     }                                                                                              \
-    static Name##Entry_t Name##Entry_copy(Name##Entry_t *entry) {                                  \
-        Name##Entry_t res;                                                                         \
-        res.key = gl_xstrdup(entry->key);                                                          \
-        res.value = Name##_copy_fn ? Name##_copy_fn(entry->value) : entry->value;                  \
-        return res;                                                                                \
-    }                                                                                              \
     static void __##Name##_init_buckets(Name##_t *map, size_t count) {                             \
         map->buckets = gl_xcalloc(count, sizeof(Name##Bucket_t));                                  \
         map->buckets_count = count;                                                                \
         for (size_t i = 0; i < count; ++i) {                                                       \
-            Name##Bucket_init(&map->buckets[i], &Name##Entry_destroy);                             \
+            Name##Bucket_init(&map->buckets[i], NULL);                                             \
         }                                                                                          \
     }                                                                                              \
     static void __##Name##_rehash(Name##_t *map, size_t new_buckets_count) {                       \
@@ -88,8 +81,7 @@
         map->buckets = NULL;                                                                       \
         map->size = 0;                                                                             \
         map->destroy_fn = destroy_fn;                                                              \
-        Name##_destroy_fn = destroy_fn;                                                            \
-        Name##_copy_fn = copy_fn;                                                                  \
+        (void)copy_fn;                                                                             \
     }                                                                                              \
     void Name##_insert(Name##_t *map, const char *key, T value) {                                  \
         if (map->buckets_count == 0) {                                                             \
@@ -106,7 +98,10 @@
                 return;                                                                            \
             }                                                                                      \
         }                                                                                          \
-        if (((double)(map->size + 1) / map->buckets_count) > 0.75) {                               \
+        if (map->size >= map->buckets_count - map->buckets_count / 4) {                            \
+            if (map->buckets_count > SIZE_MAX / 2) {                                               \
+                gl_alloc_fail();                                                                   \
+            }                                                                                      \
             __##Name##_rehash(map, map->buckets_count * 2);                                        \
             bucket = &map->buckets[__##Name##_fnv1a(key) % map->buckets_count];                    \
         }                                                                                          \
@@ -153,7 +148,11 @@
     }                                                                                              \
     void Name##_destroy(Name##_t *map) {                                                           \
         for (size_t i = 0; i < map->buckets_count; ++i) {                                          \
-            Name##Bucket_destroy(&map->buckets[i]);                                                \
+            Name##Bucket_t *bucket = &map->buckets[i];                                             \
+            for (size_t j = 0; j < bucket->size; ++j) {                                            \
+                Name##Entry_destroy(Name##Bucket_at(bucket, j), map->destroy_fn);                  \
+            }                                                                                      \
+            Name##Bucket_destroy(bucket);                                                          \
         }                                                                                          \
         map->size = 0;                                                                             \
         free(map->buckets);                                                                        \

@@ -358,13 +358,16 @@ GL_BUILTIN(add) {
         return gl_value_make_int(0);
     }
 
+    for (size_t i = 0; i < ARGC; ++i) {
+        EXPECT_NUMBER(NTH_VAL(i));
+    }
+
     int is_float = 0;
     int64_t isum = 0;
     long double fsum = 0;
     gl_bignum_t *bsum = NULL;
     for (size_t i = 0; i < ARGC; ++i) {
         gl_value_t *current = NTH_VAL(i);
-        EXPECT_NUMBER(current);
         if (is_float) {
             fsum += gl_value_get_float(current);
         } else if (current->type == GL_VAL_FLOAT) {
@@ -400,8 +403,11 @@ GL_BUILTIN(sub) {
         return gl_value_make_int(0);
     }
 
+    for (size_t i = 0; i < ARGC; ++i) {
+        EXPECT_NUMBER(NTH_VAL(i));
+    }
+
     gl_value_t *first = NTH_VAL(0);
-    EXPECT_NUMBER(first);
 
     int is_float = (first->type == GL_VAL_FLOAT);
     int64_t isum = 0;
@@ -435,7 +441,6 @@ GL_BUILTIN(sub) {
     }
     for (size_t i = 1; i < ARGC; ++i) {
         gl_value_t *current = NTH_VAL(i);
-        EXPECT_NUMBER(current);
         if (is_float) {
             fsum -= gl_value_get_float(current);
         } else if (current->type == GL_VAL_FLOAT) {
@@ -471,8 +476,11 @@ GL_BUILTIN(mul) {
         return gl_value_make_int(1);
     }
 
+    for (size_t i = 0; i < ARGC; ++i) {
+        EXPECT_NUMBER(NTH_VAL(i));
+    }
+
     gl_value_t *first = NTH_VAL(0);
-    EXPECT_NUMBER(first);
 
     int is_float = (first->type == GL_VAL_FLOAT);
     int64_t isum = 0;
@@ -488,7 +496,6 @@ GL_BUILTIN(mul) {
 
     for (size_t i = 1; i < ARGC; ++i) {
         gl_value_t *current = NTH_VAL(i);
-        EXPECT_NUMBER(current);
         if (is_float) {
             fsum *= gl_value_get_float(current);
         } else if (current->type == GL_VAL_FLOAT) {
@@ -529,8 +536,11 @@ static int __gl_integer_is_zero(gl_value_t *val) {
 GL_BUILTIN(div) {
     EXPECT_VARGS(1);
 
+    for (size_t i = 0; i < ARGC; ++i) {
+        EXPECT_NUMBER(NTH_VAL(i));
+    }
+
     gl_value_t *first = NTH_VAL(0);
-    EXPECT_NUMBER(first);
 
     int is_float = (first->type == GL_VAL_FLOAT);
     int64_t isum = 0;
@@ -546,7 +556,6 @@ GL_BUILTIN(div) {
 
     for (size_t i = 1; i < ARGC; ++i) {
         gl_value_t *current = NTH_VAL(i);
-        EXPECT_NUMBER(current);
 
         if (current->type != GL_VAL_FLOAT && __gl_integer_is_zero(current)) {
             gl_diagnostic_report_error(
@@ -1288,7 +1297,18 @@ GL_BUILTIN(string_append) {
     size_t total = 0;
     for (size_t i = 0; i < ARGC; ++i) {
         EXPECT_STRING(NTH_VAL(i));
-        total += strlen(gl_value_get_string(NTH_VAL(i)));
+        size_t len = strlen(gl_value_get_string(NTH_VAL(i)));
+        if (len > SIZE_MAX - total) {
+            gl_diagnostic_report_error(
+                gl_make_error(GL_OVERFLOW_ERROR, GL_ERROR, called_at, "String result is too long"));
+            return NULL;
+        }
+        total += len;
+    }
+    if (total == SIZE_MAX) {
+        gl_diagnostic_report_error(
+            gl_make_error(GL_OVERFLOW_ERROR, GL_ERROR, called_at, "String result is too long"));
+        return NULL;
     }
 
     // Measure first, then copy once per argument; a strcat loop rescans the
@@ -1592,7 +1612,13 @@ gl_value_t *gl_load_file(const char *filepath, const char *caller_unit) {
         }
     } else {
         char *dir = __get_directory(caller_unit);
-        size_t combined_len = strlen(dir) + 1 + strlen(filepath) + 1;
+        size_t dir_len = strlen(dir);
+        size_t file_len = strlen(filepath);
+        if (dir_len > SIZE_MAX - 2 || file_len > SIZE_MAX - 2 - dir_len) {
+            free(dir);
+            return NULL;
+        }
+        size_t combined_len = dir_len + file_len + 2;
         char *combined = malloc(combined_len);
         snprintf(combined, combined_len, "%s/%s", dir, filepath);
         free(dir);
@@ -1616,13 +1642,13 @@ gl_value_t *gl_load_file(const char *filepath, const char *caller_unit) {
     long filesize = ftell(file);
     rewind(file);
 
-    if (filesize < 0) {
+    if (filesize < 0 || (uintmax_t)filesize > SIZE_MAX - 1) {
         fclose(file);
         free(target_path);
         return NULL;
     }
 
-    char *buf = malloc(filesize + 1);
+    char *buf = malloc((size_t)filesize + 1);
     if (!buf) {
         fclose(file);
         free(target_path);
@@ -2174,9 +2200,13 @@ static long long __gl_getline(char **lineptr, size_t *n, FILE *stream) {
     int ch = EOF;
     while ((ch = fgetc(stream)) != EOF) {
         if (len + 1 >= *n) {
+            if (*n > SIZE_MAX / 2) {
+                return -1;
+            }
             size_t new_cap = *n * 2;
             char *grown = realloc(*lineptr, new_cap);
             if (grown == NULL) {
+                errno = ENOMEM;
                 return -1;
             }
             *lineptr = grown;
@@ -2235,10 +2265,19 @@ GL_BUILTIN(read_line) {
 
     char *line = NULL;
     size_t cap = 0;
+    errno = 0;
     GL_SSIZE_T nread = GL_GETLINE(&line, &cap, stream);
 
     if (nread == -1) {
+        int read_error = ferror(stream) || errno == ENOMEM;
         free(line);
+        if (read_error) {
+            char err_buf[1024];
+            snprintf(err_buf, sizeof(err_buf), "Failed to read from file: %s",
+                     errno != 0 ? strerror(errno) : "I/O error");
+            gl_diagnostic_report_error(gl_make_error(GL_TYPE_ERROR, GL_ERROR, called_at, err_buf));
+            return NULL;
+        }
         return gl_value_make_nil(); // EOF
     }
 

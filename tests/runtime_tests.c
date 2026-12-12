@@ -88,6 +88,37 @@ static gl_value_t *eval_expr(const char *src) {
     return res;
 }
 
+static gl_value_t *__test_tail_call_site(gl_location_t called_at, gl_function_args_t *args) {
+    (void)called_at;
+    (void)args;
+
+    gl_location_t churn = {.src = "churn", .unit_name = "churn", .line = 1, .column = 999};
+    gl_ast_node_t *nodes[10000];
+    for (size_t i = 0; i < sizeof(nodes) / sizeof(nodes[0]); ++i) {
+        nodes[i] = gl_ast_make_nil(churn);
+    }
+    gl_call_frame_t frame = gl_call_stack_current_frame();
+    int valid = frame.has_call_site && frame.location.unit_name != NULL &&
+                strcmp(frame.location.unit_name, "audit-frame") == 0;
+    for (size_t i = 0; i < sizeof(nodes) / sizeof(nodes[0]); ++i) {
+        gl_ast_destroy(nodes[i]);
+    }
+    return gl_value_make_bool(valid);
+}
+
+static void test_tail_call_site_snapshot(void) {
+    gl_env_set_fun((gl_env_t *)gl_global_env->val, "__test-tail-call-site",
+                   gl_value_make_builtin(__test_tail_call_site));
+    const char *src = "(defmacro audit-frame-step () (quote (audit-frame-target))) "
+                      "(defun audit-frame-target () (__test-tail-call-site)) "
+                      "(defun audit-frame-source () (audit-frame-step)) "
+                      "(audit-frame-source)";
+    gl_parser_t parser = gl_make_parser(src, "audit-frame");
+    gl_value_t *res = gl_parse_and_eval(&parser);
+    TEST(res != NULL && gl_value_get_bool(res), "a tail macro frame keeps its call-site location");
+    gl_parser_destroy(&parser);
+}
+
 // Prints VAL into a temporary file and returns the text, which is how the
 // printer's output can be checked without touching stdout.
 static char *capture_fprint(gl_value_t *val) {
@@ -157,6 +188,29 @@ void test_cyclic_values(void) {
     free(text);
     gl_gc_roots_release(mark);
 
+    // A loop that starts after the first cons cell exercises detached cdr cycles.
+    mark = gl_gc_root_mark();
+    gl_value_t *head = gl_value_make_cons_raw(gl_value_make_int(0), gl_value_make_nil());
+    gl_gc_push_root(head);
+    gl_value_t *middle = gl_value_make_cons_raw(gl_value_make_int(1), gl_value_make_nil());
+    gl_gc_push_root(middle);
+    gl_value_t *tail = gl_value_make_cons_raw(gl_value_make_int(2), middle);
+    gl_gc_push_root(tail);
+    gl_value_get_cons(head)->cdr = middle;
+    gl_value_get_cons(middle)->cdr = tail;
+    text = capture_fprint(head);
+    TEST(text != NULL && strstr(text, "#<cycle>") != NULL, "a detached cons cycle prints a marker");
+    free(text);
+    gl_value_t *cycle_copy = gl_value_copy(head);
+    gl_gc_push_root(cycle_copy);
+    gl_value_t *copy_middle = gl_value_get_cons(cycle_copy)->cdr;
+    gl_value_t *copy_tail = gl_value_get_cons(copy_middle)->cdr;
+    TEST(gl_value_get_cons(copy_tail)->cdr == copy_middle, "copy preserves a detached cons cycle");
+    int forward = gl_value_compare(head, cycle_copy);
+    int reverse = gl_value_compare(cycle_copy, head);
+    TEST(forward == -reverse, "detached cons cycles compare antisymmetrically");
+    gl_gc_roots_release(mark);
+
     // A hash map holding itself.
     mark = gl_gc_root_mark();
     gl_value_t *map = gl_value_make_hashmap();
@@ -168,8 +222,7 @@ void test_cyclic_values(void) {
          "a copied map is cyclic itself");
     gl_gc_roots_release(mark);
 
-    // Deep but acyclic data: the walks are capped, so they must not overflow
-    // the stack, and equality works well below its own cap.
+    // Deep acyclic copies remain independent beyond the old depth limit.
     mark = gl_gc_root_mark();
     gl_value_t *deep = gl_value_make_int(1);
     gl_gc_push_root(deep);
@@ -185,6 +238,34 @@ void test_cyclic_values(void) {
     TEST(text != NULL, "a deep value prints without overflowing");
     free(text);
     TEST(gl_value_compare(deep, deep2) == 0, "deep values compare equal");
+    gl_value_t *deep_copy = gl_value_copy(deep);
+    gl_gc_push_root(deep_copy);
+    TEST(gl_value_compare(deep, deep_copy) == 0, "a deep copy starts equal to its source");
+    gl_value_t *leaf_parent = deep_copy;
+    for (int i = 0; i < 599; ++i) {
+        leaf_parent = gl_value_get_cons(leaf_parent)->car;
+    }
+    gl_value_get_cons(leaf_parent)->car = gl_value_make_int(2);
+    TEST(gl_value_compare(deep, deep_copy) != 0, "deep copies do not alias the source");
+    gl_gc_roots_release(mark);
+
+    // A shared child stays shared inside a copied graph, but not with the source.
+    mark = gl_gc_root_mark();
+    gl_value_t *shared = gl_value_make_vector();
+    gl_gc_push_root(shared);
+    gl_value_vector_push_back(gl_value_get_vector(shared), gl_value_make_int(1));
+    gl_value_t *dag = gl_value_make_vector();
+    gl_gc_push_root(dag);
+    gl_value_vector_push_back(gl_value_get_vector(dag), shared);
+    gl_value_vector_push_back(gl_value_get_vector(dag), shared);
+    gl_value_t *dag_copy = gl_value_copy(dag);
+    gl_gc_push_root(dag_copy);
+    gl_value_t *copy_first = *gl_value_vector_at(gl_value_get_vector(dag_copy), 0);
+    gl_value_t *copy_second = *gl_value_vector_at(gl_value_get_vector(dag_copy), 1);
+    TEST(copy_first == copy_second && copy_first != shared, "shared child topology is preserved");
+    gl_value_vector_push_back(gl_value_get_vector(copy_first), gl_value_make_int(2));
+    TEST(gl_value_get_vector(shared)->size == 1 && gl_value_get_vector(copy_second)->size == 2,
+         "mutating a copied DAG leaves the source alone");
     gl_gc_roots_release(mark);
 }
 
@@ -256,6 +337,26 @@ void test_audit_fixes(void) {
     // Malformed forms are reported instead of silently returning nil.
     TEST(eval_str("(for)") == NULL, "for without a spec is an error");
     TEST(eval_str("(set late 1 2)") == NULL, "set rejects extra arguments");
+    TEST(eval_str("(progn 1 . 2)") == NULL, "progn rejects an improper argument list");
+    TEST(eval_str("(defun improper-defun () . 5)") == NULL,
+         "defun rejects an improper argument list");
+    TEST(eval_str("(defmacro improper-macro () . 5)") == NULL,
+         "defmacro rejects an improper argument list");
+    TEST(eval_str("(lambda (x . y) x)") == NULL, "lambda rejects an improper parameter list");
+    TEST(eval_str("(let ((x 1) . 2) x)") == NULL, "let rejects an improper binding list");
+    TEST(eval_str("(let* ((x 1) . 2) x)") == NULL, "let* rejects an improper binding list");
+    TEST(eval_str("(set improper-set 1 . 2)") == NULL, "set rejects an improper argument list");
+    TEST(eval_str("(set-global improper-set 1 . 2)") == NULL,
+         "set-global rejects an improper argument list");
+    TEST(eval_str("(defvar improper-var 1 . 2)") == NULL,
+         "defvar rejects an improper argument list");
+    TEST(eval_str("(defconst improper-constant 1 . 2)") == NULL,
+         "defconst rejects an improper argument list");
+    TEST(eval_str("(while nil . 2)") == NULL, "while rejects an improper argument list");
+    TEST(eval_str("(pragma gc-collect . 2)") == NULL, "pragma rejects an improper argument list");
+    TEST(eval_str("(for (x (list 1)) 1 . 2)") == NULL, "for rejects an improper argument list");
+    TEST(eval_str("(add-to-list improper-list 1 . 2)") == NULL,
+         "add-to-list rejects an improper argument list");
 
     // The standard library edge cases found by the audit.
     TEST(eval_str("(flatten nil)")->type == GL_VAL_NIL, "flatten of nil is nil");
@@ -494,6 +595,30 @@ void test_math_audit_fixes(void) {
              0,
          "a huge integer is not approximately one");
     TEST(gl_value_get_bool(eval_str("(approx= 1 1)")) == 1, "approx= still accepts equal values");
+
+    TEST(gl_value_get_bool(eval_str("(= (sinh 0.00000000000000000001) 0.00000000000000000001)")) ==
+             1,
+         "sinh keeps tiny nonzero arguments");
+    TEST(gl_value_get_bool(eval_str("(= (tanh 0.00000000000000000001) 0.00000000000000000001)")) ==
+             1,
+         "tanh keeps tiny nonzero arguments");
+    TEST(gl_value_get_bool(
+             eval_str("(= (* (csch 0.00000000000000000001) 0.00000000000000000001) 1.0)")) == 1,
+         "csch keeps its tiny finite result");
+    TEST(gl_value_get_bool(
+             eval_str("(= (* (coth 0.00000000000000000001) 0.00000000000000000001) 1.0)")) == 1,
+         "coth keeps its tiny finite result");
+    TEST(gl_value_get_bool(eval_str("(= (/ 1.0 (sinh -0.0)) (/ -1.0 0.0))")) == 1,
+         "sinh preserves negative zero");
+    TEST(gl_value_get_bool(
+             eval_str("(= (float 9712212091651463981376) 9712212091651463981376.0)")) == 1,
+         "bigint to float rounds like a decimal literal");
+    TEST(gl_value_get_bool(eval_str(
+             "(not (= (rem (/ 1.0 0.0) (/ 1.0 0.0)) (rem (/ 1.0 0.0) (/ 1.0 0.0))))")) == 1,
+         "remainder of two infinities is NaN");
+    TEST(gl_value_get_bool(eval_str(
+             "(not (= (mod (/ 1.0 0.0) (/ 1.0 0.0)) (mod (/ 1.0 0.0) (/ 1.0 0.0))))")) == 1,
+         "modulo of two infinities is NaN");
 
     // Callables and non-finite floats print as something meaningful.
     TEST(strcmp(gl_value_get_string(eval_str("(to-string car)")), "#<builtin>") == 0,
@@ -2670,6 +2795,7 @@ int main(void) {
 
     gl_init_global_env();
     gl_load_stdlib();
+    test_tail_call_site_snapshot();
     test_array_and_vector_eval();
     test_large_literals();
     test_array_vector_predicates();

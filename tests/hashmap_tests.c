@@ -8,6 +8,18 @@ HASHMAP_DECLARE_DEFINE(int, map) // NOLINT(clang-analyzer-core.NullDereference)
 void dummy(int *unused) {}
 int copy_fn(int v) { return v; }
 
+static int first_destroyed, second_destroyed;
+
+static void destroy_first(int *unused) {
+    (void)unused;
+    ++first_destroyed;
+}
+
+static void destroy_second(int *unused) {
+    (void)unused;
+    ++second_destroyed;
+}
+
 int main(void) {
     map_t hm;
     map_init(&hm, dummy, copy_fn);
@@ -48,6 +60,16 @@ int main(void) {
     TEST(hm.size == 0, "Size after destroy");
     TEST(hm.buckets == NULL, "Buckets after destroy");
     TEST(hm.buckets_count == 0, "Buckets count after destroy");
+
+    map_t first, second;
+    map_init(&first, destroy_first, copy_fn);
+    map_insert(&first, "first", 1);
+    map_init(&second, destroy_second, copy_fn);
+    map_insert(&second, "second", 2);
+    map_destroy(&first);
+    TEST(first_destroyed == 1 && second_destroyed == 0, "Destroy callback belongs to its map");
+    map_destroy(&second);
+    TEST(first_destroyed == 1 && second_destroyed == 1, "Each map destroys its own values");
 
     return test_status;
 }

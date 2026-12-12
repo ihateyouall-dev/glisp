@@ -57,8 +57,10 @@ backslash before the closing quote leaves the string unterminated. A NUL byte
 from `\0` or `\x00` ends the string. The printer emits strings verbatim, so
 `write` cannot produce a form that the reader could read back.
 
-The reader does not recognize dotted-pair syntax (`(a . b)`); improper lists can
-only be built programmatically with `cons`.
+The reader accepts dotted lists with at least one element before the dot, such as
+`(a b . c)`. Exactly one expression follows the dot and becomes the final cdr;
+`(a . b c)` is a syntax error. Call argument lists, function parameter lists, and
+binding lists must be proper lists; dotted lists remain valid as data.
 
 Quasiquote is a template form: outside an `unquote`, symbols and lists are
 taken as data; `,expr` evaluates `expr` and inserts the resulting value, while
@@ -177,7 +179,8 @@ protected. Attempts to modify a constant with `set`, `set-global`,
 - Required parameters must be supplied.
 - `&optional` parameters may have defaults. Default expressions are evaluated
   in the function's environment and may reference earlier parameters.
-- `&rest` collects the remaining arguments into a list.
+- `&rest` collects the remaining arguments into a list. Parameter names must be
+  unique across required, optional, and rest parameters.
 - Arity is checked at call time. Functions with `&rest` require at least their
   required arguments; others require an argument count within
   `[min, max]`.

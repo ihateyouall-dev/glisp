@@ -9,13 +9,15 @@
 
 #include <assert.h>
 #include <stddef.h>
+#include <stdint.h>
 
 /**
  * Declares a growable typed vector named @p Name with elements of type @p T.
  *
  * Use VECTOR_DEFINE(T, Name) in exactly one translation unit. Capacity grows
  * geometrically on push. Elements are stored by value; an optional destroy
- * callback is invoked for each element on clear/destroy.
+ * callback is invoked for each element on clear/destroy. Copies without a copy
+ * callback borrow their elements and do not inherit the destroy callback.
  */
 #define VECTOR_DECLARE(T, Name)                                                                    \
     typedef struct {                                                                               \
@@ -43,11 +45,17 @@
         vec->destroy_fn = destroy_fn;                                                              \
     }                                                                                              \
     static void __##Name##_grow(Name##_t *vec, size_t capacity) {                                  \
+        if (capacity > SIZE_MAX / sizeof(T)) {                                                     \
+            gl_alloc_fail();                                                                       \
+        }                                                                                          \
         vec->data = gl_xrealloc(vec->data, capacity * sizeof(T));                                  \
         vec->capacity = capacity;                                                                  \
     }                                                                                              \
     void Name##_push_back(Name##_t *vec, T val) {                                                  \
         if (vec->size == vec->capacity) {                                                          \
+            if (vec->capacity > SIZE_MAX / 2) {                                                    \
+                gl_alloc_fail();                                                                   \
+            }                                                                                      \
             __##Name##_grow(vec, vec->capacity ? vec->capacity * 2 : 8);                           \
         }                                                                                          \
         vec->data[vec->size++] = val;                                                              \
@@ -102,7 +110,7 @@
     int Name##_empty(const Name##_t *vec) { return vec->size == 0; }                               \
     Name##_t Name##_copy(Name##_t *vec, T (*copy_fn)(T)) {                                         \
         Name##_t res;                                                                              \
-        Name##_init(&res, vec->destroy_fn);                                                        \
+        Name##_init(&res, copy_fn ? vec->destroy_fn : NULL);                                       \
         Name##_reserve(&res, vec->size);                                                           \
         Name##_reserve(&res, vec->capacity);                                                       \
         res.size = vec->size;                                                                      \

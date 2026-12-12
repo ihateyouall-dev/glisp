@@ -124,7 +124,7 @@ Domain errors are reported with `assert` and abort the current form.
 | `(member item lst)` | Returns the sublist starting at `item`, or `nil`; compares with `=` |
 | `(take lst count)` | Returns the first `count` elements as a new list |
 | `(drop lst count)` | Returns `lst` without its first `count` elements |
-| `(zip a b)` | Returns two-element lists pairing the elements of `a` and `b` |
+| `(zip a b)` | Pairs lists, arrays, or vectors (including mixed pairs), stopping at the shorter input |
 | `(flatten x)` | Returns a flat list of the atoms in `x`, descending into nested lists |
 | `(assoc key alist)` | First pair whose car is `key`, or `nil` |
 | `(alist-get key alist [default])` | Cdr of that pair, or `default` (or `nil`) |
@@ -187,7 +187,8 @@ Build such text by concatenation instead.
 `map` and `filter` also accept strings, iterating one-character strings: `map`
 returns a list, `filter` returns a string. Any other type (hash maps, numbers)
 is an error. `reduce`, `each`, `any?`, and `all?` support lists, arrays, and
-vectors.
+vectors. List inputs must be proper lists; improper inputs raise an error. `flatten`
+treats an improper tail as an atom.
 
 ```lisp
 (map 1+ [1 2 3])              ; => [2 3 4]

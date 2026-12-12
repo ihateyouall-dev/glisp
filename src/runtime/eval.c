@@ -12,6 +12,7 @@
 #include "memory.h"
 #include "parser.h"
 #include "runtime/env.h"
+#include "specforms.h"
 #include "syntax.h"
 #include "value.h"
 
@@ -159,7 +160,45 @@ static void __gl_function_arg_destroy(gl_function_arg_t **arg) {
 
 // Evaluates arguments left to right and roots each value for the duration of
 // the call, because a later argument may trigger a collection.
+static int __gl_eval_args_count(gl_ast_node_t *args, size_t *count) {
+    size_t argc = 0;
+    gl_ast_node_t *current = args;
+    gl_ast_node_t *fast = args;
+
+    while (current != NULL && current->type == GL_AST_CONS) {
+        ++argc;
+        current = current->value.cons.cdr;
+        if (fast != NULL && fast->type == GL_AST_CONS) {
+            fast = fast->value.cons.cdr;
+        }
+        if (fast != NULL && fast->type == GL_AST_CONS) {
+            fast = fast->value.cons.cdr;
+        }
+        if (fast != NULL && fast->type == GL_AST_CONS && fast == current) {
+            gl_diagnostic_report_error(gl_make_error(GL_SYNTAX_ERROR, GL_ERROR, current->location,
+                                                     "Function arguments cannot be cyclic"));
+            return 0;
+        }
+    }
+
+    if (current != NULL && current->type == GL_AST_NIL) {
+        *count = argc;
+        return 1;
+    }
+
+    gl_location_t location =
+        current != NULL ? current->location : (args != NULL ? args->location : (gl_location_t){0});
+    gl_diagnostic_report_error(gl_make_error(GL_SYNTAX_ERROR, GL_ERROR, location,
+                                             "Function arguments must be a proper list"));
+    return 0;
+}
+
 gl_function_args_t *gl_eval_args(gl_ast_node_t *args) {
+    size_t argc = 0;
+    if (!__gl_eval_args_count(args, &argc)) {
+        return NULL;
+    }
+
     gl_function_args_t *res = malloc(sizeof(gl_function_args_t));
 
     // If have no args, return empty array
@@ -169,13 +208,7 @@ gl_function_args_t *gl_eval_args(gl_ast_node_t *args) {
         return res;
     }
 
-    size_t argc = 0;
     gl_ast_node_t *current = args;
-
-    while (current->type != GL_AST_NIL) {
-        current = current->value.cons.cdr;
-        ++argc;
-    }
 
     gl_function_args_init(res, argc, gl_function_arg_free);
     // Arguments past a failing one are never filled, so the partial array is
@@ -274,6 +307,7 @@ static int __gl_define_function_args(const gl_function_t *function, gl_function_
 }
 
 static gl_value_t *__gl_eval_tail(gl_ast_node_t *node);
+static gl_value_t *__gl_eval(gl_ast_node_t *node, gl_value_t *callee);
 
 // Evaluates the body forms in order; the last one runs in tail position, so a
 // recursive call at the end of the body does not grow the C stack.
@@ -396,7 +430,11 @@ static gl_value_t *__gl_eval_tail_impl(gl_ast_node_t *node, gl_owned_ast_t *owne
             callee = gl_env_get_callable((gl_env_t *)env->val, name);
 
             if (callee != NULL && callee->type == GL_VAL_SPFORM) {
-                if (strcmp(name, "if") == 0) {
+                gl_special_form_t spform = callee->val;
+                if (spform == gl_specform_if) {
+                    if (body == NULL || body->type != GL_AST_CONS) {
+                        return gl_specform_if((gl_env_t *)env->val, body);
+                    }
                     gl_value_t *test = gl_eval(gl_ast_cons_nth_car(body, 0));
                     if (test == NULL) {
                         return NULL;
@@ -422,7 +460,7 @@ static gl_value_t *__gl_eval_tail_impl(gl_ast_node_t *node, gl_owned_ast_t *owne
                     continue;
                 }
 
-                if (strcmp(name, "progn") == 0) {
+                if (spform == gl_specform_progn) {
                     if (body == NULL || body->type == GL_AST_NIL) {
                         return gl_value_make_nil();
                     }
@@ -469,7 +507,7 @@ static gl_value_t *__gl_eval_tail_impl(gl_ast_node_t *node, gl_owned_ast_t *owne
         }
 
         if (callee == NULL || callee->type != GL_VAL_FUNCTION) {
-            return gl_eval(node);
+            return __gl_eval(node, callee);
         }
 
         gl_value_t *func_val = callee;
@@ -626,19 +664,25 @@ static gl_function_args_t *__gl_macro_args_from_ast(gl_ast_node_t *args) {
 
 // Builds an argument array from the elements of a runtime form (macroexpand).
 // *proper is cleared for an improper argument list.
-static gl_function_args_t *__gl_macro_args_from_value(gl_value_t *form, int *proper) {
+static gl_function_args_t *__gl_macro_args_from_value(gl_value_t *form, int *proper,
+                                                      gl_location_t location) {
     *proper = 1;
     gl_value_t *rest = gl_value_get_cons(form)->cdr;
 
     size_t argc = 0;
-    for (gl_value_t *cur = rest; cur != NULL && cur->type == GL_VAL_CONS;
-         cur = gl_value_get_cons(cur)->cdr) {
-        ++argc;
-    }
-
     gl_value_t *tail = rest;
+    gl_value_t *slow = rest;
     while (tail != NULL && tail->type == GL_VAL_CONS) {
+        ++argc;
         tail = gl_value_get_cons(tail)->cdr;
+        if (argc % 2 == 0) {
+            slow = gl_value_get_cons(slow)->cdr;
+            if (tail == slow) {
+                gl_diagnostic_report_error(gl_make_error(GL_TYPE_ERROR, GL_ERROR, location,
+                                                         "Cannot expand cyclic macro form"));
+                return NULL;
+            }
+        }
     }
     if (tail != NULL && tail->type != GL_VAL_NIL) {
         *proper = 0;
@@ -710,7 +754,7 @@ gl_value_t *gl_macro_expand_value(gl_value_t *form, gl_location_t location, int 
 
     size_t root_mark = gl_gc_root_mark();
     int proper = 0;
-    gl_function_args_t *argv = __gl_macro_args_from_value(form, &proper);
+    gl_function_args_t *argv = __gl_macro_args_from_value(form, &proper, location);
     if (!proper) {
         gl_gc_roots_release(root_mark);
         return form;
@@ -732,17 +776,17 @@ gl_value_t *gl_macro_expand_value(gl_value_t *form, gl_location_t location, int 
 }
 
 // Resolves the callee, then dispatches on special form, builtin, or function.
-static gl_value_t *__gl_eval_list(gl_ast_node_t *node) {
+static gl_value_t *__gl_eval_list(gl_ast_node_t *node, gl_value_t *func_val) {
     gl_ast_node_t *func_node = node->value.cons.car;
     gl_ast_node_t *args = node->value.cons.cdr;
 
     size_t root_mark = gl_gc_root_mark();
-    gl_value_t *func_val = NULL;
-
     gl_value_t *env = gl_current_env();
 
-    // Trying to evaluate expression given instead of function name
-    if (func_node->type != GL_AST_SYMBOL) {
+    // A tail lookup already resolved builtins and the remaining special forms.
+    if (func_val != NULL && (func_val->type == GL_VAL_BUILTIN || func_val->type == GL_VAL_SPFORM)) {
+        gl_gc_push_root(func_val);
+    } else if (func_node->type != GL_AST_SYMBOL) {
         func_val = gl_eval(func_node);
         if (func_val == NULL) {
             return NULL;
@@ -934,9 +978,9 @@ gl_value_t *gl_call_function(gl_location_t loc, gl_value_t *func_val, gl_functio
     }
 }
 
-static gl_value_t *__gl_eval_node(gl_ast_node_t *node);
+static gl_value_t *__gl_eval_node(gl_ast_node_t *node, gl_value_t *callee);
 
-gl_value_t *gl_eval(gl_ast_node_t *node) {
+static gl_value_t *__gl_eval(gl_ast_node_t *node, gl_value_t *callee) {
     if (node == NULL) {
         return NULL;
     }
@@ -948,12 +992,14 @@ gl_value_t *gl_eval(gl_ast_node_t *node) {
     }
 
     ++gl_eval_depth;
-    gl_value_t *res = __gl_eval_node(node);
+    gl_value_t *res = __gl_eval_node(node, callee);
     --gl_eval_depth;
     return res;
 }
 
-static gl_value_t *__gl_eval_node(gl_ast_node_t *node) {
+gl_value_t *gl_eval(gl_ast_node_t *node) { return __gl_eval(node, NULL); }
+
+static gl_value_t *__gl_eval_node(gl_ast_node_t *node, gl_value_t *callee) {
     if (node == NULL)
         return NULL;
 
@@ -975,7 +1021,7 @@ static gl_value_t *__gl_eval_node(gl_ast_node_t *node) {
     case GL_AST_NIL:
         return __gl_eval_nil();
     case GL_AST_CONS:
-        return __gl_eval_list(node);
+        return __gl_eval_list(node, callee);
     case GL_AST_ARRAY:
         return __gl_eval_array(node);
     case GL_AST_VECTOR:
