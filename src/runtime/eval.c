@@ -376,44 +376,33 @@ static gl_value_t *__gl_eval_leading_forms(gl_ast_node_t *body, gl_ast_node_t **
     return res;
 }
 
-// ASTs produced by macro expansion while evaluating a tail chain. They must
-// outlive the loop, so they are collected here and freed when the chain ends.
-typedef struct {
-    gl_ast_node_t **items;
-    size_t size;
-    size_t capacity;
-} gl_owned_ast_t;
-
-static int __gl_owned_ast_push(gl_owned_ast_t *owned, gl_ast_node_t *ast) {
-    if (owned->size == owned->capacity) {
-        size_t capacity = owned->capacity == 0 ? 8 : owned->capacity * 2;
-        gl_ast_node_t **grown = realloc(owned->items, capacity * sizeof(gl_ast_node_t *));
-        if (grown == NULL) {
-            return 0;
-        }
-        owned->items = grown;
-        owned->capacity = capacity;
+// Returns the expansion of the macro call HEAD. A macro call is the same source
+// form every time it runs, so the expansion is cached on the call node and only
+// recomputed when a different macro value answers to the name. A stale entry
+// from a redefinition is not freed here: it may still be executing, so it is
+// left allocated instead of risking a use-after-free.
+static gl_ast_node_t *__gl_macro_expansion(gl_value_t *macro_val, gl_ast_node_t *head,
+                                           gl_ast_node_t *body) {
+    if (head->macro_expansion != NULL && head->macro_expansion_for == (const void *)macro_val) {
+        return head->macro_expansion;
     }
-    owned->items[owned->size++] = ast;
-    return 1;
-}
 
-static void __gl_owned_ast_destroy(gl_owned_ast_t *owned) {
-    for (size_t i = 0; i < owned->size; ++i) {
-        gl_ast_destroy(owned->items[i]);
+    gl_ast_node_t *expansion = __gl_macro_expand_ast(macro_val, body, head->location, head);
+    if (expansion == NULL) {
+        return NULL;
     }
-    free(owned->items);
-    owned->items = NULL;
-    owned->size = 0;
-    owned->capacity = 0;
+
+    head->macro_expansion = expansion;
+    head->macro_expansion_for = (const void *)macro_val;
+    return expansion;
 }
 
 // Evaluates NODE in tail position. A call to a user function replaces the
 // current call frame instead of stacking a new one, and the core forms that
 // only select one of their sub-expressions are looked through, so a recursion
 // that ends in if/progn runs in constant C stack. Macro expansions continue in
-// tail position; their ASTs are kept in OWNED until the chain finishes.
-static gl_value_t *__gl_eval_tail_impl(gl_ast_node_t *node, gl_owned_ast_t *owned, size_t *chain) {
+// tail position; their ASTs are cached on the call nodes that own them.
+static gl_value_t *__gl_eval_tail_impl(gl_ast_node_t *node, size_t *chain) {
     while (node != NULL) {
         if (node->type != GL_AST_CONS) {
             return gl_eval(node);
@@ -484,14 +473,8 @@ static gl_value_t *__gl_eval_tail_impl(gl_ast_node_t *node, gl_owned_ast_t *owne
                 return NULL;
             }
 
-            gl_ast_node_t *expansion = __gl_macro_expand_ast(callee, body, head->location, head);
+            gl_ast_node_t *expansion = __gl_macro_expansion(callee, head, body);
             if (expansion == NULL) {
-                return NULL;
-            }
-            if (!__gl_owned_ast_push(owned, expansion)) {
-                gl_ast_destroy(expansion);
-                gl_diagnostic_report_error(gl_make_error(GL_TYPE_ERROR, GL_ERROR, head->location,
-                                                         "Out of memory during macro expansion"));
                 return NULL;
             }
 
@@ -551,13 +534,11 @@ static gl_value_t *__gl_eval_tail_impl(gl_ast_node_t *node, gl_owned_ast_t *owne
         if (last == NULL) {
             return gl_value_make_nil();
         }
-        // A tail call starts a fresh evaluation, so the macro chain
-        // that led here is finished; otherwise a macro used in a loop
-        // would count every iteration as one endless chain. NODE now belongs
-        // to the callee's own tree, so the expansions are unreachable and must
-        // be freed here or a macro loop would grow without bound.
+        // A tail call starts a fresh evaluation, so the macro chain that led
+        // here is finished; otherwise a macro used in a loop would count every
+        // iteration as one endless chain. The expansion nodes stay owned by
+        // their call sites.
         *chain = 0;
-        __gl_owned_ast_destroy(owned);
         node = last;
     }
 
@@ -565,11 +546,8 @@ static gl_value_t *__gl_eval_tail_impl(gl_ast_node_t *node, gl_owned_ast_t *owne
 }
 
 static gl_value_t *__gl_eval_tail(gl_ast_node_t *node) {
-    gl_owned_ast_t owned = {0};
     size_t chain = 0;
-    gl_value_t *res = __gl_eval_tail_impl(node, &owned, &chain);
-    __gl_owned_ast_destroy(&owned);
-    return res;
+    return __gl_eval_tail_impl(node, &chain);
 }
 
 // Binds parameters in the call frame environment, then evaluates the body.
@@ -826,15 +804,15 @@ static gl_value_t *__gl_eval_list(gl_ast_node_t *node, gl_value_t *func_val) {
     }
 
     if (func_val->type == GL_VAL_MACRO) {
-        gl_ast_node_t *expansion =
-            __gl_macro_expand_ast(func_val, args, func_node->location, func_node);
+        gl_ast_node_t *expansion = __gl_macro_expansion(func_val, func_node, args);
         if (expansion == NULL) {
             gl_gc_roots_release(root_mark);
             return NULL;
         }
 
+        // The expansion is cached on the call node, so it must not be freed
+        // here: the node releases it when the surrounding tree is destroyed.
         gl_value_t *res = gl_eval(expansion);
-        gl_ast_destroy(expansion);
         gl_gc_roots_release(root_mark);
         return res;
     }

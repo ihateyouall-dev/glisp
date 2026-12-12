@@ -49,6 +49,17 @@ typedef struct gl_ast_node_t {
         gl_ast_array_t array;
         gl_ast_vector_t vector;
     } value;
+
+    /**
+     * Cached expansion of a macro call, or NULL. A macro call is the same source
+     * form every time it runs, so its expansion is computed once and reused. The
+     * node owns the expansion and releases it when the node is destroyed.
+     */
+    struct gl_ast_node_t *macro_expansion;
+
+    /** The macro value @c macro_expansion was produced from. A redefinition
+     * installs a new value, which invalidates the cache. */
+    const void *macro_expansion_for;
 } gl_ast_node_t;
 
 /** Destroys a node through a pointer-to-pointer and clears the pointer. */

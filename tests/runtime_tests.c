@@ -2084,6 +2084,43 @@ void test_macros(void) {
     eval_str("(defmacro endless-tail () '(endless-tail))");
     eval_str("(defun tail-macro-loop () (endless-tail))");
     TEST(eval_expr("(tail-macro-loop)") == NULL, "runaway tail macro expansion reports an error");
+
+    // A macro call is expanded once and reused: the loop must still run every
+    // iteration, and redefining the macro must discard the cached expansion.
+    eval_str("(defmacro cached-bump (place) `(set ,place (+ ,place 1)))");
+    TEST(gl_value_get_int(eval_str("(let ((i 0) (n 0)) "
+                                   "(while (< i 1000) (cached-bump n) (set i (+ i 1))) n)")) ==
+             1000,
+         "a macro cached in a loop counts every iteration");
+    TEST(gl_value_get_int(eval_str("(let ((i 0) (n 0)) "
+                                   "(while (< i 100) "
+                                   "(cond ((= (% i 2) 0) (incf n)) (t (incf n 2))) "
+                                   "(set i (+ i 1))) n)")) == 150,
+         "cond and incf cached in a loop count every iteration");
+
+    eval_str("(defmacro cached-redef () 1)");
+    eval_str("(defun cached-redef-call () (cached-redef))");
+    TEST(gl_value_get_int(eval_str("(cached-redef-call)")) == 1,
+         "a macro call uses its cached expansion");
+    eval_str("(defmacro cached-redef () 2)");
+    TEST(gl_value_get_int(eval_str("(cached-redef-call)")) == 2,
+         "redefining a macro invalidates the cached expansion");
+
+    eval_str("(defmacro cached-runaway () '(cached-runaway))");
+    eval_str("(defun cached-runaway-call () (cached-runaway))");
+    TEST(eval_expr("(cached-runaway-call)") == NULL,
+         "a recursive macro still hits the expansion limit");
+
+    // The cache holds syntax, not values: a self-containing value passed through
+    // a cached expansion is the same value afterwards.
+    eval_str("(set cached-cycle {})");
+    eval_str("(push cached-cycle cached-cycle)");
+    eval_str("(defmacro cached-hold (x) x)");
+    eval_str("(defun cached-hold-value () (cached-hold cached-cycle))");
+    TEST(gl_value_compare(eval_str("(cached-hold-value)"), eval_str("cached-cycle")) == 0,
+         "a cached expansion leaves a self-containing value intact");
+    TEST(eval_str("(eval cached-cycle)") == NULL,
+         "a self-containing value still cannot be evaluated as code");
 }
 
 void test_load_relative(void) {
