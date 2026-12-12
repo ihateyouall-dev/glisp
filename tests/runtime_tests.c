@@ -3,6 +3,7 @@
 #include "env.h"
 #include "memory.h"
 #include "parser.h"
+#include "repl_history.h"
 #include "runtime/eval.h"
 #include "test.h"
 #include "value.h"
@@ -10,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #ifdef _WIN32
 #include <direct.h>
@@ -68,6 +70,134 @@ static int gl_test_make_temp(char *path, size_t size) {
 }
 
 int test_status = 0;
+
+// The history-path tests mutate process environment variables, so they snapshot
+// and restore whatever the test process inherited.
+static void __test_save_env(const char *name, char *buf, size_t size, int *was_set) {
+    const char *value = getenv(name);
+
+    *was_set = value != NULL;
+    if (value != NULL) {
+        snprintf(buf, size, "%s", value);
+    }
+}
+
+static void __test_restore_env(const char *name, const char *buf, int was_set) {
+    if (was_set) {
+        gl_test_setenv(name, buf);
+    } else {
+        gl_test_unsetenv(name);
+    }
+}
+
+void test_repl_history(void) {
+    char buf[GL_REPL_HISTORY_PATH_MAX];
+    char saved_override[GL_REPL_HISTORY_PATH_MAX] = "";
+    char saved_state[GL_REPL_HISTORY_PATH_MAX] = "";
+    char saved_home[GL_REPL_HISTORY_PATH_MAX] = "";
+    char saved_appdata[GL_REPL_HISTORY_PATH_MAX] = "";
+    char saved_history[GL_REPL_HISTORY_PATH_MAX] = "";
+    int had_override = 0;
+    int had_state = 0;
+    int had_home = 0;
+    int had_appdata = 0;
+    int had_history = 0;
+    char base[GL_REPL_HISTORY_PATH_MAX];
+    char parent[GL_REPL_HISTORY_PATH_MAX];
+    char file_path[GL_REPL_HISTORY_PATH_MAX];
+    struct stat info;
+
+    __test_save_env("GLISP_HISTORY_FILE", saved_override, sizeof saved_override, &had_override);
+    __test_save_env("GLISP_HISTORY", saved_history, sizeof saved_history, &had_history);
+#if defined(_WIN32)
+    __test_save_env("APPDATA", saved_appdata, sizeof saved_appdata, &had_appdata);
+#else
+    __test_save_env("XDG_STATE_HOME", saved_state, sizeof saved_state, &had_state);
+    __test_save_env("HOME", saved_home, sizeof saved_home, &had_home);
+#endif
+
+    // 1. GLISP_HISTORY_FILE overrides every platform default.
+    gl_test_setenv("GLISP_HISTORY_FILE", "/tmp/glisp_history_override");
+    TEST(gl_repl_history_resolve_path(buf, sizeof buf) != NULL, "history path resolves");
+    TEST(strcmp(buf, "/tmp/glisp_history_override") == 0, "history file override wins");
+
+    // 2. An empty override falls back to the platform state directory.
+    gl_test_setenv("GLISP_HISTORY_FILE", "");
+#if defined(_WIN32)
+    gl_test_setenv("APPDATA", "C:\\Users\\test\\AppData\\Roaming");
+    gl_repl_history_resolve_path(buf, sizeof buf);
+    TEST(strcmp(buf, "C:\\Users\\test\\AppData\\Roaming\\glisp\\history") == 0,
+         "history path uses APPDATA on Windows");
+    gl_test_setenv("APPDATA", "");
+#else
+    gl_test_setenv("XDG_STATE_HOME", "/home/test/.state");
+    gl_repl_history_resolve_path(buf, sizeof buf);
+    TEST(strcmp(buf, "/home/test/.state/glisp/history") == 0, "history path uses XDG_STATE_HOME");
+    gl_test_setenv("XDG_STATE_HOME", "");
+    gl_test_setenv("HOME", "/home/test");
+    gl_repl_history_resolve_path(buf, sizeof buf);
+    TEST(strcmp(buf, "/home/test/.local/state/glisp/history") == 0,
+         "history path falls back to HOME");
+    gl_test_setenv("HOME", "");
+#endif
+
+    TEST(strcmp(gl_repl_history_resolve_path(buf, sizeof buf), ".glisp_history") == 0,
+         "history path falls back to the current directory");
+    TEST(gl_repl_history_resolve_path(buf, 8) == NULL,
+         "history path reports a buffer that cannot hold the fallback");
+
+    // 3. GLISP_HISTORY selects persistence.
+    gl_test_unsetenv("GLISP_HISTORY");
+    TEST(gl_repl_history_is_enabled() == 1, "history is enabled by default");
+    gl_test_setenv("GLISP_HISTORY", "0");
+    TEST(gl_repl_history_is_enabled() == 0, "GLISP_HISTORY=0 disables history");
+    gl_test_setenv("GLISP_HISTORY", "OFF");
+    TEST(gl_repl_history_is_enabled() == 0, "GLISP_HISTORY=off disables history");
+    gl_test_setenv("GLISP_HISTORY", "false");
+    TEST(gl_repl_history_is_enabled() == 0, "GLISP_HISTORY=false disables history");
+    gl_test_setenv("GLISP_HISTORY", "1");
+    TEST(gl_repl_history_is_enabled() == 1, "GLISP_HISTORY=1 keeps history");
+    gl_test_setenv("GLISP_HISTORY", "yes");
+    TEST(gl_repl_history_is_enabled() == 1, "unrecognized GLISP_HISTORY keeps history");
+
+    // 4. Missing parent directories are created; a bare file name needs none.
+    TEST(gl_repl_history_ensure_parent_dir("glisp_history_plain_file") == 0,
+         "history path without a parent needs no directory");
+#if defined(_WIN32)
+    const char *temp_dir = getenv("TEMP");
+    if (temp_dir == NULL) {
+        temp_dir = ".";
+    }
+    snprintf(base, sizeof base, "%s\\glisp_hist_%ld", temp_dir, (long)_getpid());
+    snprintf(parent, sizeof parent, "%s\\nested", base);
+    snprintf(file_path, sizeof file_path, "%s\\history", parent);
+#else
+    snprintf(base, sizeof base, "/tmp/glisp_hist_%ld", (long)getpid());
+    snprintf(parent, sizeof parent, "%s/nested", base);
+    snprintf(file_path, sizeof file_path, "%s/history", parent);
+#endif
+    TEST(gl_repl_history_ensure_parent_dir(file_path) == 0,
+         "history parent directories are created");
+    TEST(stat(parent, &info) == 0 && (info.st_mode & S_IFMT) == S_IFDIR,
+         "history parent directory exists");
+#if defined(_WIN32)
+    _rmdir(parent);
+    _rmdir(base);
+#else
+    rmdir(parent);
+    rmdir(base);
+#endif
+
+    // Restore the inherited environment for the remaining suites.
+    __test_restore_env("GLISP_HISTORY_FILE", saved_override, had_override);
+    __test_restore_env("GLISP_HISTORY", saved_history, had_history);
+#if defined(_WIN32)
+    __test_restore_env("APPDATA", saved_appdata, had_appdata);
+#else
+    __test_restore_env("XDG_STATE_HOME", saved_state, had_state);
+    __test_restore_env("HOME", saved_home, had_home);
+#endif
+}
 
 static gl_value_t *eval_str(const char *src) {
     gl_parser_t parser = gl_make_parser(src, "");
@@ -1411,6 +1541,184 @@ void test_std_predicates(void) {
     TEST(gl_value_get_bool(eval_str("(type= int-t float-t)")) == 1,
          "type= compares the type of its arguments, so two typeids match");
     TEST(gl_value_get_bool(eval_str("(null? nil)")) == 1, "null? alias");
+
+    TEST(gl_value_get_bool(eval_str("(number? (/ 1.0 0.0))")) == 1, "number? of infinity");
+    TEST(gl_value_get_bool(eval_str("(number? (pow 10 40))")) == 1, "number? of a large float");
+    TEST(gl_value_get_bool(eval_str("(number? \"x\")")) == 0, "number? of a string");
+    TEST(gl_value_get_bool(eval_str("(number? 123456789012345678901234567890)")) == 1,
+         "number? of a bignum");
+
+    // The native predicates must answer for every value kind, not only the
+    // common case, so this matrix sweeps each predicate over one value of every
+    // kind. The masks say which kinds a predicate must accept.
+    enum {
+        PRED_NIL = 1u << 0,
+        PRED_INT = 1u << 1,
+        PRED_BIGNUM = 1u << 2,
+        PRED_FLOAT = 1u << 3,
+        PRED_SYMBOL = 1u << 4,
+        PRED_STRING = 1u << 5,
+        PRED_CONS = 1u << 6,
+        PRED_ARRAY = 1u << 7,
+        PRED_VECTOR = 1u << 8,
+        PRED_HASHMAP = 1u << 9,
+        PRED_BUILTIN = 1u << 10,
+        PRED_FUNCTION = 1u << 11,
+        PRED_SPECFORM = 1u << 12,
+        PRED_MACRO = 1u << 13,
+        PRED_TYPEID = 1u << 14,
+        PRED_FILE = 1u << 15
+    };
+
+    typedef struct {
+        const char *expr;
+        const char *kind;
+        const char *typeid;
+        unsigned mask;
+    } predicate_value_t;
+
+    typedef struct {
+        const char *name;
+        unsigned mask;
+    } predicate_case_t;
+
+    const predicate_value_t values[] = {
+        {"nil", "nil", "nil-t", PRED_NIL},
+        {"1", "int", "int-t", PRED_INT},
+        {"123456789012345678901234567890", "bignum", "bignum-t", PRED_BIGNUM},
+        {"1.5", "float", "float-t", PRED_FLOAT},
+        {"'x", "symbol", "symbol-t", PRED_SYMBOL},
+        {"\"x\"", "string", "string-t", PRED_STRING},
+        {"(list 1)", "list", "list-t", PRED_CONS},
+        {"[1]", "array", "array-t", PRED_ARRAY},
+        {"{1}", "vector", "vector-t", PRED_VECTOR},
+        {"(hash)", "hashmap", "hashmap-t", PRED_HASHMAP},
+        {"car", "builtin", "function-t", PRED_BUILTIN},
+        {"(lambda (x) x)", "function", "function-t", PRED_FUNCTION},
+        {"defun", "special form", "function-t", PRED_SPECFORM},
+        {"predicate-test-macro", "macro", "macro-t", PRED_MACRO},
+        {"int-t", "typeid", "typeid-t", PRED_TYPEID},
+        {"*stdout*", "file", "file-t", PRED_FILE},
+    };
+
+    const predicate_case_t predicates[] = {
+        {"typeid?", PRED_TYPEID},
+        {"int?", PRED_INT | PRED_BIGNUM},
+        {"bignum?", PRED_BIGNUM},
+        {"float?", PRED_FLOAT},
+        {"number?", PRED_INT | PRED_BIGNUM | PRED_FLOAT},
+        {"string?", PRED_STRING},
+        {"symbol?", PRED_SYMBOL},
+        {"nil?", PRED_NIL},
+        {"function?", PRED_FUNCTION | PRED_BUILTIN | PRED_SPECFORM},
+        {"macro?", PRED_MACRO},
+        {"list?", PRED_CONS},
+        {"array?", PRED_ARRAY},
+        {"vector?", PRED_VECTOR},
+        {"hash?", PRED_HASHMAP},
+        {"collection?", PRED_CONS | PRED_ARRAY | PRED_VECTOR},
+        {"file?", PRED_FILE},
+    };
+
+    TEST(eval_str("(defmacro predicate-test-macro () 1)") != NULL,
+         "define a macro for the predicate matrix");
+
+    const size_t value_count = sizeof(values) / sizeof(values[0]);
+    const size_t predicate_count = sizeof(predicates) / sizeof(predicates[0]);
+
+    for (size_t p = 0; p < predicate_count; ++p) {
+        int all = 1;
+        char failure[160] = "";
+        for (size_t v = 0; v < value_count; ++v) {
+            char src[192];
+            snprintf(src, sizeof(src), "(%s %s)", predicates[p].name, values[v].expr);
+            gl_value_t *res = eval_str(src);
+            int expected = (predicates[p].mask & values[v].mask) != 0;
+            if (res == NULL || gl_value_get_bool(res) != expected) {
+                all = 0;
+                snprintf(failure, sizeof(failure), " (first mismatch: %s on %s)",
+                         predicates[p].name, values[v].kind);
+                break;
+            }
+        }
+        char msg[224];
+        snprintf(msg, sizeof(msg), "%s answers for every value kind%s", predicates[p].name,
+                 all ? "" : failure);
+        TEST(all, msg);
+    }
+
+    int all = 1;
+    char failure[160] = "";
+    for (size_t v = 0; v < value_count; ++v) {
+        char src[192];
+        snprintf(src, sizeof(src), "(instanceof? %s %s)", values[v].typeid, values[v].expr);
+        gl_value_t *res = eval_str(src);
+        if (res == NULL || gl_value_get_bool(res) != 1) {
+            all = 0;
+            snprintf(failure, sizeof(failure), " (first mismatch: %s)", values[v].kind);
+            break;
+        }
+    }
+    char msg[224];
+    snprintf(msg, sizeof(msg), "instanceof? matches every value kind's typeid%s",
+             all ? "" : failure);
+    TEST(all, msg);
+
+    all = 1;
+    failure[0] = '\0';
+    for (size_t v = 0; v < value_count; ++v) {
+        char src[192];
+        snprintf(src, sizeof(src), "(instanceof? string-t %s)", values[v].expr);
+        gl_value_t *res = eval_str(src);
+        int expected = values[v].mask == PRED_STRING;
+        if (res == NULL || gl_value_get_bool(res) != expected) {
+            all = 0;
+            snprintf(failure, sizeof(failure), " (first mismatch: %s)", values[v].kind);
+            break;
+        }
+    }
+    snprintf(msg, sizeof(msg), "instanceof? rejects every other value kind%s", all ? "" : failure);
+    TEST(all, msg);
+
+    all = 1;
+    failure[0] = '\0';
+    for (size_t v = 0; v < value_count; ++v) {
+        char src[192];
+        snprintf(src, sizeof(src), "(type= %s %s)", values[v].expr, values[v].expr);
+        gl_value_t *res = eval_str(src);
+        if (res == NULL || gl_value_get_bool(res) != 1) {
+            all = 0;
+            snprintf(failure, sizeof(failure), " (first mismatch: %s)", values[v].kind);
+            break;
+        }
+    }
+    snprintf(msg, sizeof(msg), "type= sees each value as its own type%s", all ? "" : failure);
+    TEST(all, msg);
+
+    all = 1;
+    failure[0] = '\0';
+    for (size_t v = 0; v < value_count; ++v) {
+        char src[192];
+        snprintf(src, sizeof(src), "(type= %s nil)", values[v].expr);
+        gl_value_t *res = eval_str(src);
+        int expected = values[v].mask == PRED_NIL;
+        if (res == NULL || gl_value_get_bool(res) != expected) {
+            all = 0;
+            snprintf(failure, sizeof(failure), " (first mismatch: %s)", values[v].kind);
+            break;
+        }
+    }
+    snprintf(msg, sizeof(msg), "type= separates nil from every other kind%s", all ? "" : failure);
+    TEST(all, msg);
+
+    TEST(gl_value_get_bool(eval_str("(type= car defun)")) == 1,
+         "type= treats builtins and special forms as functions");
+
+    char diag[512];
+    gl_value_t *bad_instance = eval_str_capture_stderr("(instanceof? \"x\" 5)", diag, sizeof(diag));
+    TEST(bad_instance == NULL, "instanceof? rejects a non-typeid argument");
+    TEST(strstr(diag, "TYPE must be typeid") != NULL,
+         "the instanceof? type error keeps its message");
 }
 
 void test_std_list_accessors(void) {
@@ -3291,6 +3599,27 @@ void test_large_literals(void) {
     TEST(nested != NULL && gl_value_get_int(nested) == 3, "quoted list of collections converts");
 }
 
+static void test_cli_argv(void) {
+    gl_value_t *initial = eval_str("*argv*");
+    TEST(initial != NULL && initial->type == GL_VAL_NIL, "argv is nil without script arguments");
+
+    char *args[] = {"alpha", "beta"};
+    gl_set_argv(2, args);
+    TEST(gl_value_get_int(eval_str("(len *argv*)")) == 2, "argv list length");
+    gl_value_t *first = eval_str("(car *argv*)");
+    gl_value_t *second = eval_str("(car (cdr *argv*))");
+    TEST(first != NULL && first->type == GL_VAL_STRING &&
+             strcmp(gl_value_get_string(first), "alpha") == 0,
+         "argv first argument");
+    TEST(second != NULL && second->type == GL_VAL_STRING &&
+             strcmp(gl_value_get_string(second), "beta") == 0,
+         "argv second argument");
+
+    gl_set_argv(0, NULL);
+    gl_value_t *empty = eval_str("*argv*");
+    TEST(empty != NULL && empty->type == GL_VAL_NIL, "empty argv is nil");
+}
+
 int main(void) {
 #ifdef GLISP_SOURCE_DIR
     gl_test_chdir(GLISP_SOURCE_DIR);
@@ -3299,6 +3628,7 @@ int main(void) {
     test_cyclic_values();
     test_value_copy();
     test_singletons();
+    test_repl_history();
 
     gl_init_global_env();
     gl_load_stdlib();
@@ -3379,6 +3709,7 @@ int main(void) {
     test_reader_nesting_limit();
     test_param_lifetime();
     test_file_name_owned();
+    test_cli_argv();
 
     gl_destroy_memory_heap();
     return test_status;

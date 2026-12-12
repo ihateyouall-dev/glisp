@@ -82,6 +82,24 @@ static gl_value_table_t *__gl_env_functions(gl_env_t *env) {
 static void __gl_global_env_define_builtins(gl_env_t *env) {
     DEFINE_BUILTIN("exit", exit);
     DEFINE_BUILTIN("typeof", typeof);
+    DEFINE_BUILTIN("typeid?", typeid_p);
+    DEFINE_BUILTIN("instanceof?", instanceof);
+    DEFINE_BUILTIN("int?", int_p);
+    DEFINE_BUILTIN("bignum?", bignum_p);
+    DEFINE_BUILTIN("float?", float_p);
+    DEFINE_BUILTIN("number?", number_p);
+    DEFINE_BUILTIN("string?", string_p);
+    DEFINE_BUILTIN("symbol?", symbol_p);
+    DEFINE_BUILTIN("nil?", nil_p);
+    DEFINE_BUILTIN("function?", function_p);
+    DEFINE_BUILTIN("macro?", macro_p);
+    DEFINE_BUILTIN("list?", list_p);
+    DEFINE_BUILTIN("array?", array_p);
+    DEFINE_BUILTIN("vector?", vector_p);
+    DEFINE_BUILTIN("hash?", hash_p);
+    DEFINE_BUILTIN("collection?", collection_p);
+    DEFINE_BUILTIN("file?", file_p);
+    DEFINE_BUILTIN("type=", type_eq);
     DEFINE_BUILTIN("copy", copy);
 
     DEFINE_BUILTIN("+", add);
@@ -199,7 +217,7 @@ static void __gl_global_env_define_specforms(gl_env_t *env) {
 }
 
 // The global frame starts with singleton constants, typeids, standard streams,
-// then native builtins and special forms.
+// *argv*, then native builtins and special forms.
 gl_env_t *gl_make_global_env(void) {
     gl_env_t *res = gl_make_env(NULL);
 
@@ -226,6 +244,7 @@ gl_env_t *gl_make_global_env(void) {
     gl_env_set_const(res, "*stdin*", gl_value_make_file(stdin, "<stdin>", 1, GL_FILE_READ));
     gl_env_set_const(res, "*stdout*", gl_value_make_file(stdout, "<stdout>", 1, GL_FILE_WRITE));
     gl_env_set_const(res, "*stderr*", gl_value_make_file(stderr, "<stderr>", 1, GL_FILE_WRITE));
+    gl_env_set_const(res, "*argv*", gl_value_make_nil());
 
     __gl_global_env_define_builtins(res);
     __gl_global_env_define_specforms(res);
@@ -234,6 +253,18 @@ gl_env_t *gl_make_global_env(void) {
 }
 
 void gl_init_global_env(void) { gl_global_env = gl_value_make_env(gl_make_global_env()); }
+
+void gl_set_argv(int count, char **args) {
+    if (gl_global_env == NULL) {
+        return;
+    }
+
+    gl_value_t *list = gl_value_make_nil();
+    for (int i = count - 1; i >= 0; --i) {
+        list = gl_value_make_cons_raw(gl_value_make_string(args[i]), list);
+    }
+    gl_env_set_const((gl_env_t *)gl_global_env->val, "*argv*", list);
+}
 
 void gl_env_destroy(gl_env_t *env) {
     if (!env)

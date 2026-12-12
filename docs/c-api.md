@@ -38,6 +38,28 @@ the standard library, then either evaluate a file or run the REPL.
 - **Threads.** The runtime is single-threaded; the global heap, environment, and
   call stack are process-wide globals.
 
+## CLI support
+
+### `repl_history.h`
+
+Helpers used by `main.c` to locate and persist the REPL history file.
+
+- `gl_repl_history_resolve_path(buf, size)` writes the history file path into
+  `buf` and returns it. A non-empty `GLISP_HISTORY_FILE` wins; otherwise the
+  platform state directory is used (`XDG_STATE_HOME`, then `HOME`, on POSIX;
+  `APPDATA` on Windows), with `.glisp_history` in the working directory as the
+  last resort. It returns `NULL` only when `buf` cannot hold the fallback path.
+- `gl_repl_history_is_enabled()` returns non-zero unless `GLISP_HISTORY` holds
+  `0`, `false`, `no`, or `off` (case-insensitive).
+- `gl_repl_history_ensure_parent_dir(path)` creates the parent directories of
+  `path` when possible and returns 0 when they exist afterwards. It reports
+  nothing; failure only means the file cannot be persisted.
+
+`main.c` loads the file with readline's `read_history`, records every non-empty
+REPL input line with `add_history`, and rewrites the file with `write_history`
+when the session ends. Both operations are best effort: a missing, unreadable,
+or unwritable file is silently ignored.
+
 ## Utility headers (`src/utils/`)
 
 | Header | Contents |
@@ -176,6 +198,9 @@ costs a single allocation.
   special forms, and constants.
 - `gl_init_global_env()` wraps the global frame in a `GL_VAL_ENV` and stores it
   in `gl_global_env`.
+- `gl_set_argv(count, args)` binds the global constant `*argv*` to a list of
+  strings; a zero count binds `nil`. The CLI calls it with the arguments that
+  follow the script path.
 - `gl_env_set_var` / `gl_env_set_fun` / `gl_env_set_const` insert bindings.
 - `gl_env_bind_param` binds a call parameter. The name is borrowed from the
   function's parameter list, and `gl_env_set_param_owner` records the function
@@ -327,7 +352,9 @@ iteration state, and similar transient values.
 | `ast` | `ast.c` |
 | `parser` | `parser.c` (+ `lexer`, `ast`, `vector`, `diagnostics`) |
 | `diagnostics` | `diagnostics.c` |
+| `repl_history` | `repl_history.c` |
 | `runtime` | every `runtime/*.c` (+ `parser`, `ast`) |
 | `vector`, `hashmap` | header-only interface targets |
 
-The `glisp` executable links `main.c` against `runtime` and GNU Readline.
+The `glisp` executable links `main.c` against `runtime`, `repl_history`, and GNU
+Readline.

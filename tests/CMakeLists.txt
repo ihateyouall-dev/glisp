@@ -9,7 +9,7 @@ target_link_libraries(lexer_tests PRIVATE lexer)
 target_link_libraries(vector_tests PRIVATE vector)
 target_link_libraries(hashmap_tests PRIVATE hashmap)
 target_link_libraries(parser_tests PRIVATE parser)
-target_link_libraries(runtime_tests PRIVATE runtime)
+target_link_libraries(runtime_tests PRIVATE runtime repl_history)
 target_compile_definitions(runtime_tests
                            PRIVATE GLISP_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 target_link_libraries(ansi_tests PRIVATE vector)
@@ -26,3 +26,10 @@ add_test(NAME gc_stress COMMAND glisp
                                 ${CMAKE_CURRENT_SOURCE_DIR}/gc_stress.lisp)
 set_tests_properties(gc_stress PROPERTIES TIMEOUT 300 PASS_REGULAR_EXPRESSION
                                           "gc_stress ok")
+add_test(NAME cli_argv COMMAND glisp ${CMAKE_CURRENT_SOURCE_DIR}/argv_test.lisp
+                               first -- -v)
+add_test(NAME cli_argv_eval
+         COMMAND glisp -e "(assert (= (len *argv*) 2))"
+                 ${CMAKE_CURRENT_SOURCE_DIR}/argv_test.lisp first -- -v)
+add_test(NAME cli_argv_empty
+         COMMAND glisp ${CMAKE_CURRENT_SOURCE_DIR}/argv_empty_test.lisp)
