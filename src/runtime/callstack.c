@@ -27,7 +27,7 @@ void gl_init_call_stack() {
 }
 
 // A call frame gets a fresh child environment of the function's closure.
-void gl_call_stack_push_call(gl_value_t *callee, gl_ast_node_t *function_node) {
+static void __gl_push_call_frame(gl_value_t *callee, int has_call_site, gl_location_t location) {
     // A host embedder may evaluate code before the stack is initialised; frames
     // pushed onto an uninitialised stack are never popped.
     gl_init_call_stack();
@@ -38,12 +38,21 @@ void gl_call_stack_push_call(gl_value_t *callee, gl_ast_node_t *function_node) {
     gl_value_t *local_env = gl_value_make_env(
         gl_make_env_with_params(function->closure, function->params ? function->params->size : 0));
     gl_env_set_param_owner((gl_env_t *)local_env->val, callee);
-    __gl_call_stack_push_back(
-        &gl_call_stack,
-        (gl_call_frame_t){.has_call_site = function_node != NULL,
-                          .location = function_node ? function_node->location : (gl_location_t){0},
-                          .func_name = function->name,
-                          .env = local_env});
+    __gl_call_stack_push_back(&gl_call_stack, (gl_call_frame_t){.has_call_site = has_call_site,
+                                                                .location = location,
+                                                                .func_name = function->name,
+                                                                .env = local_env});
+}
+
+void gl_call_stack_push_call(gl_value_t *callee, gl_ast_node_t *function_node) {
+    __gl_push_call_frame(callee, function_node != NULL,
+                         function_node ? function_node->location : (gl_location_t){0});
+}
+
+// Used when the call site is known as a location (apply, map and friends) but
+// no AST node describes it.
+void gl_call_stack_push_call_at(gl_value_t *callee, gl_location_t location) {
+    __gl_push_call_frame(callee, location.line > 0, location);
 }
 
 void gl_call_stack_pop_call(void) { __gl_call_stack_pop_back(&gl_call_stack); }

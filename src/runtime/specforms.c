@@ -113,8 +113,14 @@ static gl_ast_node_t *__gl_single_operand(gl_ast_node_t *args, const char *form)
 
     if (node == NULL || rest == NULL || rest->type != GL_AST_NIL) {
         char buf[64];
+        // Point at the first extra operand when there is one: that is the token
+        // the reader needs to remove.
+        gl_location_t loc = args != NULL ? args->location : (gl_location_t){0};
+        if (node != NULL && rest != NULL && rest->type == GL_AST_CONS) {
+            loc = rest->value.cons.car->location;
+        }
         snprintf(buf, sizeof(buf), "%s requires exactly one argument", form);
-        __emit_syntax_error(args != NULL ? args->location : (gl_location_t){0}, buf);
+        __emit_syntax_error(loc, buf);
         return NULL;
     }
     return node;
@@ -428,7 +434,7 @@ GL_SPECIAL_FORM(set) {
     gl_ast_node_t *rest = gl_ast_cons_nth_cdr(args, 0);
     gl_ast_node_t *value_form = rest && rest->type == GL_AST_CONS ? rest->value.cons.car : NULL;
     if (value_form == NULL) {
-        __emit_syntax_error(args->location, "set requires a variable name and a value");
+        __emit_syntax_error(args->location, "set requires a value");
         return NULL;
     }
     if (rest->value.cons.cdr->type != GL_AST_NIL) {
@@ -935,12 +941,8 @@ static gl_value_t *__gl_qq(gl_ast_node_t *node, size_t depth) {
 }
 
 GL_SPECIAL_FORM(quasiquote) {
-    gl_ast_node_t *arg = gl_ast_cons_nth_car(args, 0);
-    gl_ast_node_t *rest = gl_ast_cons_nth_cdr(args, 0);
-
-    if (arg == NULL || rest == NULL || rest->type != GL_AST_NIL) {
-        __emit_syntax_error(args ? args->location : (gl_location_t){0},
-                            "quasiquote requires exactly one argument");
+    gl_ast_node_t *arg = __gl_single_operand(args, "quasiquote");
+    if (arg == NULL) {
         return NULL;
     }
 
@@ -1063,7 +1065,7 @@ static gl_value_t *__gl_eval_body(gl_ast_node_t *body) {
 GL_SPECIAL_FORM(let) {
     if (!args || args->type != GL_AST_CONS) {
         __emit_syntax_error(args ? args->location : (gl_location_t){0},
-                            "let requires a bindings list and a body");
+                            "let requires a bindings list");
         return NULL;
     }
     if (!__gl_check_proper_list(args, args->location, "let")) {
@@ -1227,7 +1229,7 @@ GL_SPECIAL_FORM(let_star) {
 GL_SPECIAL_FORM(pragma) {
     assert(args);
     if (args->type == GL_AST_NIL) {
-        gl_diagnostic_report_variadic_arity_error(args->location, 1, 0);
+        __emit_syntax_error(args->location, "pragma requires a directive name");
         return NULL;
     }
     if (!__gl_check_proper_list(args, args->location, "pragma")) {
@@ -1264,12 +1266,12 @@ GL_SPECIAL_FORM(pragma) {
 GL_SPECIAL_FORM(for) {
     if (!args || args->type == GL_AST_NIL) {
         __emit_syntax_error(args ? args->location : (gl_location_t){0},
-                            "Malformed for form: expected list of variable name and collection");
+                            "for requires a binding list and a body");
         return NULL;
     }
     if (args->type != GL_AST_CONS) {
         __emit_syntax_error(args->location,
-                            "Malformed for form: expected list of variable name and collection");
+                            "for requires a binding list: (for (variable collection) body...)");
         return NULL;
     }
     if (!__gl_check_proper_list(args, args->location, "for")) {
@@ -1280,7 +1282,8 @@ GL_SPECIAL_FORM(for) {
 
     if (iter_node->type != GL_AST_CONS) {
         __emit_syntax_error(iter_node->location,
-                            "Malformed for form: expected list of variable name and collection");
+                            "for binding must be a list of a variable name and a collection: "
+                            "(for (variable collection) body...)");
         return NULL;
     }
 
@@ -1300,13 +1303,13 @@ GL_SPECIAL_FORM(for) {
     gl_ast_node_t *iter_coll_cons = iter_node->value.cons.cdr;
     if (iter_coll_cons->type != GL_AST_CONS) {
         __emit_syntax_error(iter_node->location,
-                            "Malformed for form: expected list of variable name and collection");
+                            "for binding requires a collection: (variable collection)");
         return NULL;
     }
 
     if (iter_coll_cons->value.cons.cdr->type != GL_AST_NIL) {
-        __emit_syntax_error(iter_node->location,
-                            "Bad for form: expected exactly (variable collection)");
+        __emit_syntax_error(iter_coll_cons->value.cons.cdr->location,
+                            "for binding takes exactly a variable name and a collection");
         return NULL;
     }
 

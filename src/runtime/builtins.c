@@ -65,7 +65,7 @@ ARRAY_DEFINE(gl_function_arg_t *, gl_function_args)
 #define EXPECT_INT(val)                                                                            \
     do {                                                                                           \
         if (val->type != GL_VAL_INT) {                                                             \
-            __emit_type_error(called_at, "int", __gl_value_get_type_name(val));                    \
+            __emit_type_error(called_at, "int", val);                                              \
             return NULL;                                                                           \
         }                                                                                          \
     } while (0)
@@ -73,7 +73,7 @@ ARRAY_DEFINE(gl_function_arg_t *, gl_function_args)
 #define EXPECT_INTEGER(val)                                                                        \
     do {                                                                                           \
         if (val->type != GL_VAL_INT && val->type != GL_VAL_BIGNUM) {                               \
-            __emit_type_error(called_at, "integer", __gl_value_get_type_name(val));                \
+            __emit_type_error(called_at, "integer", val);                                          \
             return NULL;                                                                           \
         }                                                                                          \
     } while (0)
@@ -81,7 +81,7 @@ ARRAY_DEFINE(gl_function_arg_t *, gl_function_args)
 #define EXPECT_FLOAT(val)                                                                          \
     do {                                                                                           \
         if (val->type != GL_VAL_FLOAT) {                                                           \
-            __emit_type_error(called_at, "float", __gl_value_get_type_name(val));                  \
+            __emit_type_error(called_at, "float", val);                                            \
             return NULL;                                                                           \
         }                                                                                          \
     } while (0)
@@ -89,7 +89,7 @@ ARRAY_DEFINE(gl_function_arg_t *, gl_function_args)
 #define EXPECT_NUMBER(val)                                                                         \
     do {                                                                                           \
         if (val->type != GL_VAL_INT && val->type != GL_VAL_BIGNUM && val->type != GL_VAL_FLOAT) {  \
-            __emit_type_error(called_at, "number", __gl_value_get_type_name(val));                 \
+            __emit_type_error(called_at, "number", val);                                           \
             return NULL;                                                                           \
         }                                                                                          \
     } while (0)
@@ -97,7 +97,7 @@ ARRAY_DEFINE(gl_function_arg_t *, gl_function_args)
 #define EXPECT_SYMBOL(val)                                                                         \
     do {                                                                                           \
         if (val->type != GL_VAL_SYMBOL) {                                                          \
-            __emit_type_error(called_at, "symbol", __gl_value_get_type_name(val));                 \
+            __emit_type_error(called_at, "symbol", val);                                           \
             return NULL;                                                                           \
         }                                                                                          \
     } while (0)
@@ -105,7 +105,7 @@ ARRAY_DEFINE(gl_function_arg_t *, gl_function_args)
 #define EXPECT_STRING(val)                                                                         \
     do {                                                                                           \
         if (val->type != GL_VAL_STRING) {                                                          \
-            __emit_type_error(called_at, "string", __gl_value_get_type_name(val));                 \
+            __emit_type_error(called_at, "string", val);                                           \
             return NULL;                                                                           \
         }                                                                                          \
     } while (0)
@@ -113,7 +113,7 @@ ARRAY_DEFINE(gl_function_arg_t *, gl_function_args)
 #define EXPECT_SYMBOL_OR_STRING(val)                                                               \
     do {                                                                                           \
         if (val->type != GL_VAL_SYMBOL && val->type != GL_VAL_STRING) {                            \
-            __emit_type_error(called_at, "string or symbol", __gl_value_get_type_name(val));       \
+            __emit_type_error(called_at, "string or symbol", val);                                 \
             return NULL;                                                                           \
         }                                                                                          \
     } while (0)
@@ -121,7 +121,7 @@ ARRAY_DEFINE(gl_function_arg_t *, gl_function_args)
 #define EXPECT_LIST(val)                                                                           \
     do {                                                                                           \
         if (val->type != GL_VAL_CONS) {                                                            \
-            __emit_type_error(called_at, "list", __gl_value_get_type_name(val));                   \
+            __emit_type_error(called_at, "list", val);                                             \
             return NULL;                                                                           \
         }                                                                                          \
     } while (0)
@@ -129,7 +129,7 @@ ARRAY_DEFINE(gl_function_arg_t *, gl_function_args)
 #define EXPECT_ARRAY(val)                                                                          \
     do {                                                                                           \
         if (val->type != GL_VAL_ARRAY) {                                                           \
-            __emit_type_error(called_at, "array", __gl_value_get_type_name(val));                  \
+            __emit_type_error(called_at, "array", val);                                            \
             return NULL;                                                                           \
         }                                                                                          \
     } while (0)
@@ -137,7 +137,7 @@ ARRAY_DEFINE(gl_function_arg_t *, gl_function_args)
 #define EXPECT_VECTOR(val)                                                                         \
     do {                                                                                           \
         if (val->type != GL_VAL_VECTOR) {                                                          \
-            __emit_type_error(called_at, "vector", __gl_value_get_type_name(val));                 \
+            __emit_type_error(called_at, "vector", val);                                           \
             return NULL;                                                                           \
         }                                                                                          \
     } while (0)
@@ -145,7 +145,7 @@ ARRAY_DEFINE(gl_function_arg_t *, gl_function_args)
 #define EXPECT_HASHMAP(val)                                                                        \
     do {                                                                                           \
         if (val->type != GL_VAL_HASHMAP) {                                                         \
-            __emit_type_error(called_at, "hashmap", __gl_value_get_type_name(val));                \
+            __emit_type_error(called_at, "hashmap", val);                                          \
             return NULL;                                                                           \
         }                                                                                          \
     } while (0)
@@ -153,7 +153,7 @@ ARRAY_DEFINE(gl_function_arg_t *, gl_function_args)
 #define EXPECT_CALLABLE(val)                                                                       \
     do {                                                                                           \
         if (val->type != GL_VAL_FUNCTION && val->type != GL_VAL_BUILTIN) {                         \
-            __emit_type_error(called_at, "callable", __gl_value_get_type_name(val));               \
+            __emit_type_error(called_at, "callable", val);                                         \
             return NULL;                                                                           \
         }                                                                                          \
     } while (0)
@@ -161,7 +161,7 @@ ARRAY_DEFINE(gl_function_arg_t *, gl_function_args)
 #define EXPECT_TYPEID(val)                                                                         \
     do {                                                                                           \
         if (val->type != GL_VAL_TYPEID) {                                                          \
-            __emit_type_error(called_at, "typeid", __gl_value_get_type_name(val));                 \
+            __emit_type_error(called_at, "typeid", val);                                           \
             return NULL;                                                                           \
         }                                                                                          \
     } while (0)
@@ -169,7 +169,7 @@ ARRAY_DEFINE(gl_function_arg_t *, gl_function_args)
 #define EXPECT_FILE(val)                                                                           \
     do {                                                                                           \
         if (val->type != GL_VAL_FILE) {                                                            \
-            __emit_type_error(called_at, "file", __gl_value_get_type_name(val));                   \
+            __emit_type_error(called_at, "file", val);                                             \
             return NULL;                                                                           \
         }                                                                                          \
     } while (0)
@@ -183,11 +183,18 @@ ARRAY_DEFINE(gl_function_arg_t *, gl_function_args)
 #define ARGC args->size
 
 // Shared argument validation and diagnostic helpers.
-static void __emit_type_error(gl_location_t location, const char *expected, const char *got) {
-    const char *fmt = "Argument type mismatch. Expected %s, got %s";
+static const char *__gl_value_get_type_name(gl_value_t *val);
+static void __gl_format_small_value(gl_value_t *val, char *buf, size_t size);
+
+// The type name always stays first so the established prefix is preserved; a
+// small scalar value follows it in parentheses when it is safe to print.
+static void __emit_type_error(gl_location_t location, const char *expected, gl_value_t *got_val) {
+    const char *fmt = "Argument type mismatch. Expected %s, got %s%s";
+    char repr[96] = "";
     char buf[1024] = "";
 
-    snprintf(buf, sizeof(buf), fmt, expected, got);
+    __gl_format_small_value(got_val, repr, sizeof(repr));
+    snprintf(buf, sizeof(buf), fmt, expected, __gl_value_get_type_name(got_val), repr);
 
     gl_error_t *err = gl_make_error(GL_TYPE_ERROR, GL_ERROR, location, buf);
     gl_diagnostic_report_error(err);
@@ -248,10 +255,52 @@ static const char *__gl_value_get_type_name(gl_value_t *val) {
     return "unknown";
 }
 
+// Renders " (value)" for scalar types that are short and safe to print.
+// Collections, functions, macros, environments and bignums are named by type
+// only: printing them could be huge, cyclic, or would recurse into arbitrary
+// user data.
+static void __gl_format_small_value(gl_value_t *val, char *buf, size_t size) {
+    buf[0] = '\0';
+
+    switch (val->type) {
+    case GL_VAL_INT:
+        snprintf(buf, size, " (%lld)", (long long)gl_value_get_int(val));
+        break;
+    case GL_VAL_FLOAT: {
+        char num[64] = "";
+        snprintf(num, sizeof(num), "%.15Lg", gl_value_get_float(val));
+        snprintf(buf, size, " (%s)", num);
+    } break;
+    case GL_VAL_STRING:
+    case GL_VAL_SYMBOL: {
+        const char *text = (const char *)val->val;
+        size_t len = strlen(text);
+        // Long or multi-line text would bury the message, and control bytes
+        // could move the caret or corrupt the terminal.
+        if (len > 32) {
+            return;
+        }
+        for (size_t i = 0; i < len; ++i) {
+            if ((unsigned char)text[i] < 0x20 || (unsigned char)text[i] == 0x7f) {
+                return;
+            }
+        }
+        if (val->type == GL_VAL_STRING) {
+            snprintf(buf, size, " (\"%s\")", text);
+        } else {
+            snprintf(buf, size, " (%s)", text);
+        }
+    } break;
+    default:
+        // nil already names itself, and the remaining types are not small.
+        break;
+    }
+}
+
 // Keys are strings or symbols; both payloads are NUL-terminated buffers.
 static const char *__gl_hashmap_key(gl_location_t location, gl_value_t *val) {
     if (val->type != GL_VAL_SYMBOL && val->type != GL_VAL_STRING) {
-        __emit_type_error(location, "string or symbol", __gl_value_get_type_name(val));
+        __emit_type_error(location, "string or symbol", val);
         return NULL;
     }
     return (char *)val->val;
@@ -1020,7 +1069,7 @@ GL_BUILTIN(len) {
     } else if (val->type == GL_VAL_NIL) {
         return gl_value_make_int(0);
     } else {
-        __emit_type_error(NTH_LOC(0), "sequence", __gl_value_get_type_name(val));
+        __emit_type_error(NTH_LOC(0), "sequence", val);
         return NULL;
     }
 }
@@ -1086,7 +1135,7 @@ GL_BUILTIN(get) {
         }
         return gl_value_get_cons(cur)->car;
     } else {
-        __emit_type_error(arg_coll->location, "sequence", __gl_value_get_type_name(coll));
+        __emit_type_error(arg_coll->location, "sequence", coll);
         return NULL;
     }
 }
@@ -1122,7 +1171,7 @@ GL_BUILTIN(set_at) {
         *gl_value_vector_at(vec, (size_t)idx) = new_val;
         return new_val;
     } else {
-        __emit_type_error(NTH_LOC(0), "array or vector", __gl_value_get_type_name(coll));
+        __emit_type_error(NTH_LOC(0), "array or vector", coll);
         return NULL;
     }
 }
@@ -1256,7 +1305,7 @@ GL_BUILTIN(sort) {
         }
         if (cur->type != GL_VAL_NIL) {
             // Sorting an improper list would silently drop its tail.
-            __emit_type_error(NTH_LOC(0), "proper list", __gl_value_get_type_name(cur));
+            __emit_type_error(NTH_LOC(0), "proper list", cur);
             return NULL;
         }
     } else if (coll->type == GL_VAL_ARRAY) {
@@ -1264,7 +1313,7 @@ GL_BUILTIN(sort) {
     } else if (coll->type == GL_VAL_VECTOR) {
         size = gl_value_get_vector(coll)->size;
     } else {
-        __emit_type_error(NTH_LOC(0), "list, array, or vector", __gl_value_get_type_name(coll));
+        __emit_type_error(NTH_LOC(0), "list, array, or vector", coll);
         return NULL;
     }
 
@@ -1494,6 +1543,56 @@ GL_BUILTIN(substring) {
     return gl_value_make_string_take(buf);
 }
 
+// Returns the first index of NEEDLE in HAYSTACK at or after START, or nil.
+GL_BUILTIN(string_search) {
+    EXPECT_RVARGS(2, 3);
+
+    gl_value_t *haystack_val = NTH_VAL(0);
+    gl_value_t *needle_val = NTH_VAL(1);
+    EXPECT_STRING(haystack_val);
+    EXPECT_STRING(needle_val);
+
+    const char *haystack = gl_value_get_string(haystack_val);
+    const char *needle = gl_value_get_string(needle_val);
+    size_t haystack_len = gl_value_string_length(haystack);
+    size_t needle_len = gl_value_string_length(needle);
+
+    size_t start = 0;
+    if (ARGC == 3) {
+        EXPECT_INT(NTH_VAL(2));
+        int64_t requested = gl_value_get_int(NTH_VAL(2));
+        if (requested < 0 || (uint64_t)requested > haystack_len) {
+            __emit_index_error(NTH_LOC(2), requested, haystack_len);
+            return NULL;
+        }
+        start = (size_t)requested;
+    }
+
+    if (needle_len == 0) {
+        return gl_value_make_int((int64_t)start);
+    }
+    if (needle_len > haystack_len - start) {
+        return gl_value_make_nil();
+    }
+
+    // memchr skips to the next candidate and memcmp checks it, so the search
+    // never copies a slice of the haystack for every position.
+    const char *candidate = haystack + start;
+    const char *last = haystack + haystack_len - needle_len;
+    while (candidate <= last) {
+        const char *found = memchr(candidate, needle[0], (size_t)(last - candidate) + 1);
+        if (found == NULL) {
+            break;
+        }
+        if (memcmp(found, needle, needle_len) == 0) {
+            return gl_value_make_int((int64_t)(found - haystack));
+        }
+        candidate = found + 1;
+    }
+
+    return gl_value_make_nil();
+}
+
 GL_BUILTIN(string_upcase) {
     EXPECT_ARGS(1);
 
@@ -1627,8 +1726,7 @@ GL_BUILTIN(apply) {
     gl_value_t *last_arg = NTH_VAL(ARGC - 1);
     if (last_arg->type != GL_VAL_CONS && last_arg->type != GL_VAL_NIL &&
         last_arg->type != GL_VAL_ARRAY && last_arg->type != GL_VAL_VECTOR) {
-        __emit_type_error(NTH_LOC(ARGC - 1), "list, array, or vector",
-                          __gl_value_get_type_name(last_arg));
+        __emit_type_error(NTH_LOC(ARGC - 1), "list, array, or vector", last_arg);
         return NULL;
     }
 
@@ -1646,7 +1744,7 @@ GL_BUILTIN(apply) {
         }
         if (cur != NULL && cur->type != GL_VAL_NIL) {
             // Applying to an improper list would silently drop its tail.
-            __emit_type_error(NTH_LOC(ARGC - 1), "proper list", __gl_value_get_type_name(cur));
+            __emit_type_error(NTH_LOC(ARGC - 1), "proper list", cur);
             return NULL;
         }
     }
@@ -2226,7 +2324,7 @@ GL_BUILTIN(open) {
         file_mode = (gl_file_mode_t)raw_mode;
         mode_str = __gl_file_mode_to_fopen(file_mode);
     } else {
-        __emit_type_error(called_at, "string or int", __gl_value_get_type_name(mode));
+        __emit_type_error(called_at, "string or int", mode);
         return NULL;
     }
 

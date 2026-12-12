@@ -1879,6 +1879,27 @@ void test_strings(void) {
     TEST(strcmp(gl_value_get_string(eval_str("(substring \"abcdef\" 0 0)")), "") == 0,
          "substring of empty range");
 
+    // The native scan behind the string helpers: it walks the haystack in
+    // place instead of copying a slice for every candidate position.
+    TEST(gl_value_get_int(eval_str("(string-search \"hello\" \"ll\")")) == 2,
+         "string-search match");
+    TEST(gl_value_get_int(eval_str("(string-search \"hello\" \"h\")")) == 0,
+         "string-search at start");
+    TEST(gl_value_get_int(eval_str("(string-search \"hello\" \"\")")) == 0,
+         "string-search empty needle");
+    TEST(eval_str("(string-search \"hello\" \"z\")")->type == GL_VAL_NIL,
+         "string-search absent needle");
+    TEST(eval_str("(string-search \"he\" \"hello\")")->type == GL_VAL_NIL,
+         "string-search needle longer than haystack");
+    TEST(gl_value_get_int(eval_str("(string-search \"hello\" \"l\" 3)")) == 3,
+         "string-search start offset");
+    TEST(eval_str("(string-search \"hello\" \"l\" 4)")->type == GL_VAL_NIL,
+         "string-search start past the last match");
+    TEST(gl_value_get_int(eval_str("(string-search \"hello\" \"\" 5)")) == 5,
+         "string-search empty needle at the end");
+    TEST(eval_expr("(string-search \"abc\" \"a\" 4)") == NULL, "string-search start out of bounds");
+    TEST(eval_expr("(string-search \"abc\" \"a\" -1)") == NULL, "string-search negative start");
+
     TEST(strcmp(gl_value_get_string(eval_str("(string-upcase \"aBc1\")")), "ABC1") == 0,
          "string-upcase");
     TEST(strcmp(gl_value_get_string(eval_str("(string-downcase \"aBc1\")")), "abc1") == 0,
@@ -2035,6 +2056,23 @@ void test_std_strings(void) {
     TEST(eval_str("(string-lines \"\")")->type == GL_VAL_NIL, "string-lines of an empty string");
     TEST(gl_value_get_int(eval_str("(len (string-lines \"single\"))")) == 1,
          "string-lines of one line");
+
+    // The helpers are linear: 20000 pieces, occurrences, or haystack bytes are
+    // enough to catch a per-position substring copy or a double join.
+    TEST(gl_value_get_int(eval_str("(len (string-split (string-repeat \"ab,\" 20000) \",\"))")) ==
+             20001,
+         "string-split of 20000 pieces");
+    TEST(gl_value_get_int(
+             eval_str("(len (string-replace (string-repeat \"ab,\" 20000) \",\" \"-\"))")) == 60000,
+         "string-replace of 20000 occurrences");
+    TEST(gl_value_get_int(eval_str("(string-index (string-append (string-repeat \"a\" 20000) "
+                                   "\"bc\") \"bc\")")) == 20000,
+         "string-index at the end of a 20000-byte haystack");
+    TEST(eval_str("(string-index (string-repeat \"a\" 20000) \"b\")")->type == GL_VAL_NIL,
+         "string-index scans a 20000-byte haystack without a match");
+    TEST(gl_value_get_int(
+             eval_str("(len (string-lines (string-repeat \"abcdefghij\\n\" 20000)))")) == 20000,
+         "string-lines of 20000 lines");
 }
 
 void test_range(void) {
@@ -2075,6 +2113,122 @@ void test_list_helpers(void) {
     TEST(gl_value_get_int(eval_str("(car (flatten (list (list 1 2) 3)))")) == 1,
          "flatten keeps order");
 }
+
+void test_stdlib_gaps(void) {
+    // list.lisp
+    TEST(gl_value_get_bool(eval_str("(= (nthcdr (list 1 2 3 4) 2) (list 3 4))")) == 1,
+         "nthcdr skips the prefix");
+    TEST(eval_str("(nthcdr (list 1 2) 5)")->type == GL_VAL_NIL, "nthcdr past the end");
+    TEST(gl_value_get_bool(eval_str("(= (list-tail (list 1 2 3) 1) (list 2 3))")) == 1,
+         "list-tail returns the suffix");
+    TEST(eval_str("(list-tail (list 1) 2)")->type == GL_VAL_NIL, "list-tail past the end");
+    TEST(gl_value_get_int(eval_str("(list-ref (list 7 8 9) 1)")) == 8,
+         "list-ref returns the element");
+    TEST(eval_expr("(list-ref (list 1) 5)") == NULL, "list-ref rejects an out-of-range index");
+    TEST(gl_value_get_bool(eval_str("(= (last-pair (list 1 2 3)) (list 3))")) == 1,
+         "last-pair returns the final cons");
+    TEST(gl_value_get_int(eval_str("(cdr (last-pair (cons 1 2)))")) == 2,
+         "last-pair keeps an improper tail");
+    TEST(eval_expr("(last-pair nil)") == NULL, "last-pair rejects nil");
+    TEST(gl_value_get_bool(eval_str("(= (remove 2 (list 1 2 3 2)) (list 1 3))")) == 1,
+         "remove drops every match");
+    TEST(gl_value_get_bool(eval_str("(= (remove 9 (list 1 2)) (list 1 2))")) == 1,
+         "remove without a match");
+    TEST(gl_value_get_bool(eval_str("(= (delete \"a\" (list \"a\" \"b\")) (list \"b\"))")) == 1,
+         "delete behaves like remove");
+    TEST(eval_str("(delete 1 nil)")->type == GL_VAL_NIL, "delete of nil");
+    TEST(gl_value_get_int(eval_str("(count 2 (list 1 2 2 3))")) == 2, "count matches");
+    TEST(gl_value_get_int(eval_str("(count 9 (list 1 2))")) == 0, "count without a match");
+    TEST(gl_value_get_int(eval_str("(sum (list 1 2 3))")) == 6, "sum adds");
+    TEST(gl_value_get_int(eval_str("(sum nil)")) == 0, "sum of nil");
+    TEST(gl_value_get_bool(eval_str("(= (sum (list 1 2.5)) 3.5)")) == 1, "sum promotes to float");
+    TEST(gl_value_get_bool(
+             eval_str("(= (take-while (lambda (x) (< x 3)) (list 1 2 3 1)) (list 1 2))")) == 1,
+         "take-while keeps the matching prefix");
+    TEST(eval_str("(take-while (lambda (x) (< x 0)) (list 1 2))")->type == GL_VAL_NIL,
+         "take-while with no match");
+    TEST(gl_value_get_bool(
+             eval_str("(= (drop-while (lambda (x) (< x 3)) (list 1 2 3 1)) (list 3 1))")) == 1,
+         "drop-while skips the matching prefix");
+    TEST(eval_str("(drop-while (lambda (x) t) (list 1 2))")->type == GL_VAL_NIL,
+         "drop-while dropping everything");
+
+    // strings.lisp
+    TEST(gl_value_get_bool(eval_str("(symbol? (string->symbol \"foo\"))")) == 1,
+         "string->symbol returns a symbol");
+    TEST(gl_value_get_bool(eval_str("(= (string->symbol \"foo\") 'foo)")) == 1,
+         "string->symbol names the symbol");
+    TEST(eval_expr("(string->symbol \"foo bar\")") == NULL, "string->symbol rejects two forms");
+    TEST(eval_expr("(string->symbol \"123\")") == NULL, "string->symbol rejects a number");
+    TEST(strcmp(gl_value_get_string(eval_str("(symbol->string 'foo)")), "foo") == 0,
+         "symbol->string returns the name");
+    TEST(eval_expr("(symbol->string \"foo\")") == NULL, "symbol->string rejects a string");
+    TEST(gl_value_get_bool(eval_str("(= (string->list \"abc\") (list \"a\" \"b\" \"c\"))")) == 1,
+         "string->list splits into characters");
+    TEST(eval_str("(string->list \"\")")->type == GL_VAL_NIL, "string->list of an empty string");
+    TEST(strcmp(gl_value_get_string(eval_str("(list->string (list \"a\" \"b\"))")), "ab") == 0,
+         "list->string joins characters");
+    TEST(strcmp(gl_value_get_string(eval_str("(list->string nil)")), "") == 0,
+         "list->string of nil");
+    TEST(eval_expr("(list->string (list 1))") == NULL, "list->string rejects non-strings");
+    TEST(gl_value_get_int(eval_str("(string-count \"banana\" \"a\")")) == 3, "string-count counts");
+    TEST(gl_value_get_int(eval_str("(string-count \"aaaa\" \"aa\")")) == 2,
+         "string-count does not overlap");
+    TEST(gl_value_get_int(eval_str("(string-count \"abc\" \"z\")")) == 0,
+         "string-count without a match");
+    TEST(eval_expr("(string-count \"abc\" \"\")") == NULL, "string-count rejects an empty needle");
+    TEST(gl_value_get_int(eval_str("(string-index-right \"abcabc\" \"bc\")")) == 4,
+         "string-index-right finds the last match");
+    TEST(eval_str("(string-index-right \"abc\" \"z\")")->type == GL_VAL_NIL,
+         "string-index-right without a match");
+    TEST(gl_value_get_int(eval_str("(string-index-right \"abc\" \"\")")) == 3,
+         "string-index-right of an empty needle");
+    TEST(strcmp(gl_value_get_string(eval_str("(string-capitalize \"hello world\")")),
+                "Hello World") == 0,
+         "string-capitalize upcases each word");
+    TEST(strcmp(gl_value_get_string(eval_str("(string-capitalize \"hELLO wORLD\")")),
+                "Hello World") == 0,
+         "string-capitalize downcases the rest");
+    TEST(gl_value_get_int(eval_str("(len (string-capitalize \"\"))")) == 0,
+         "string-capitalize of an empty string");
+
+    // math.lisp
+    TEST(gl_value_get_int(eval_str("(expt 2 10)")) == 1024, "expt of small integers");
+    TEST(gl_value_get_bool(eval_str("(bignum? (expt 2 100))")) == 1,
+         "expt of a large integer is a bignum");
+    TEST(gl_value_get_bool(eval_str("(= (expt 2 100) (* 1267650600228229401496703205376 1))")) == 1,
+         "expt is exact");
+    TEST(gl_value_get_int(eval_str("(expt 2 0)")) == 1, "expt of zero");
+    TEST(eval_expr("(expt 0 0)") == NULL, "expt of zero to zero fails");
+    TEST(gl_value_get_bool(eval_str("(= (expt 2 -1) 0.5)")) == 1, "expt of a negative power");
+    TEST(gl_value_get_int(eval_str("(isqrt 15)")) == 3, "isqrt floors");
+    TEST(gl_value_get_int(eval_str("(isqrt 16)")) == 4, "isqrt of a perfect square");
+    TEST(gl_value_get_int(eval_str("(isqrt 0)")) == 0, "isqrt of zero");
+    TEST(gl_value_get_bool(
+             eval_str("(= (isqrt (expt 1000000000000 10)) (expt 1000000000000 5))")) == 1,
+         "isqrt is exact for bignums");
+    TEST(eval_expr("(isqrt -1)") == NULL, "isqrt rejects a negative number");
+    TEST(eval_expr("(isqrt 2.0)") == NULL, "isqrt rejects a float");
+
+    // hash.lisp
+    TEST(eval_str("(set gaps-hash (hash))") != NULL, "create a hash for hash-has-key?");
+    TEST(eval_str("(hash-set gaps-hash \"a\" 1)") != NULL, "insert a hash key");
+    TEST(gl_value_get_bool(eval_str("(hash-has-key? gaps-hash \"a\")")) == 1,
+         "hash-has-key? finds a key");
+    TEST(gl_value_get_bool(eval_str("(hash-has-key? gaps-hash \"b\")")) == 0,
+         "hash-has-key? reports a missing key");
+
+    // to-list/to-array/to-vector already cover the vector and array converters.
+    TEST(gl_value_get_bool(eval_str("(= (to-list [1 2]) (list 1 2))")) == 1,
+         "to-list covers vector->list");
+    TEST(gl_value_get_bool(eval_str("(= (to-list (array 1 2)) (list 1 2))")) == 1,
+         "to-list covers array->list");
+    TEST(gl_value_get_bool(eval_str("(= (to-vector (list 1 2)) (vector 1 2))")) == 1,
+         "to-vector covers list->vector");
+    TEST(gl_value_get_bool(eval_str("(= (to-array [1 2]) (array 1 2))")) == 1,
+         "to-array covers vector->array");
+}
+
 // The list is longer than the evaluator's recursion limit, so these helpers have
 // to use loops: a recursive map or filter would stop with a depth error.
 void test_long_lists(void) {
@@ -3488,6 +3642,117 @@ void test_malformed_forms(void) {
     TEST(eval_str("(lambda)") == NULL, "lambda without parameters is an error");
 }
 
+// Diagnostics are rendered to stderr, so the tests below capture it and assert
+// on the text the user would actually see.
+void test_error_messages(void) {
+    char diag[8192];
+
+    // A type error keeps its long-standing prefix and names a small scalar.
+    gl_value_t *res = eval_str_capture_stderr("(car 1)", diag, sizeof(diag));
+    TEST(res == NULL, "car rejects an int");
+    TEST(strstr(diag, "Argument type mismatch. Expected list, got int (1)") != NULL,
+         "a type error names the offending int");
+
+    res = eval_str_capture_stderr("(car 1.5)", diag, sizeof(diag));
+    TEST(res == NULL, "car rejects a float");
+    TEST(strstr(diag, "Expected list, got float (1.5)") != NULL,
+         "a type error names the offending float");
+
+    res = eval_str_capture_stderr("(car (quote abc))", diag, sizeof(diag));
+    TEST(res == NULL, "car rejects a symbol");
+    TEST(strstr(diag, "Expected list, got symbol (abc)") != NULL,
+         "a type error names the offending symbol");
+
+    res = eval_str_capture_stderr("(car \"abc\")", diag, sizeof(diag));
+    TEST(res == NULL, "car rejects a string");
+    TEST(strstr(diag, "Expected list, got string (\"abc\")") != NULL,
+         "a type error names the offending string");
+
+    res = eval_str_capture_stderr("(car nil)", diag, sizeof(diag));
+    TEST(res == NULL, "car rejects nil");
+    TEST(strstr(diag, "Expected list, got nil") != NULL, "a type error names nil by name");
+
+    // Collections are never printed: only the type is safe to report.
+    res = eval_str_capture_stderr("(car (vector 1 2))", diag, sizeof(diag));
+    TEST(res == NULL, "car rejects a vector");
+    TEST(strstr(diag, "Expected list, got vector") != NULL,
+         "a type error names a collection type without printing it");
+
+    // A long string is not safe to print either: the message stays short.
+    res = eval_str_capture_stderr(
+        "(set error-long-str \"0123456789012345678901234567890123456789\")\n"
+        "(car error-long-str)",
+        diag, sizeof(diag));
+    TEST(res == NULL, "car rejects a long string");
+    TEST(strstr(diag, "Expected list, got string") != NULL,
+         "a type error still names a long string's type");
+    TEST(strstr(diag, "0123456789") == NULL, "a long string's value is not printed");
+
+    // A builtin error inside a user function reports the Lisp call site.
+    eval_str_capture_stderr("(defun trace-car-fn (x) (car x))\n(trace-car-fn 1)", diag,
+                            sizeof(diag));
+    TEST(strstr(diag, "at - ") != NULL, "a builtin error inside a user function shows a trace");
+    TEST(strstr(diag, "(trace-car-fn)") != NULL, "the trace names the user function");
+
+    // ... including when the function was reached through apply, which used to
+    // push a frame without any call site and print no trace at all.
+    eval_str_capture_stderr(
+        "(defun trace-apply-fn (x) (car x))\n(apply (function trace-apply-fn) (list 1))", diag,
+        sizeof(diag));
+    TEST(strstr(diag, "at - ") != NULL,
+         "a builtin error inside a function called through apply shows a trace");
+    TEST(strstr(diag, "(trace-apply-fn)") != NULL,
+         "the trace names the function called through apply");
+
+    // Malformed special forms name what is missing at the offending token.
+    res = eval_str_capture_stderr("(for)", diag, sizeof(diag));
+    TEST(res == NULL, "for without a binding list is an error");
+    TEST(strstr(diag, "for requires a binding list and a body") != NULL,
+         "for without operands names its missing pieces");
+
+    res = eval_str_capture_stderr("(for x)", diag, sizeof(diag));
+    TEST(res == NULL, "for rejects a bare variable");
+    TEST(strstr(diag, ":1:6:") != NULL, "for points at the malformed binding");
+    TEST(strstr(diag, "for binding must be a list of a variable name and a collection") != NULL,
+         "for explains the expected binding shape");
+
+    res = eval_str_capture_stderr("(for (x))", diag, sizeof(diag));
+    TEST(res == NULL, "for rejects a binding without a collection");
+    TEST(strstr(diag, "for binding requires a collection: (variable collection)") != NULL,
+         "for names the missing collection");
+
+    res = eval_str_capture_stderr("(for (x 1 2))", diag, sizeof(diag));
+    TEST(res == NULL, "for rejects extra binding elements");
+    TEST(strstr(diag, ":1:11:") != NULL, "for points at the first extra binding token");
+    TEST(strstr(diag, "for binding takes exactly a variable name and a collection") != NULL,
+         "for explains the extra binding element");
+
+    res = eval_str_capture_stderr("(set error-no-value)", diag, sizeof(diag));
+    TEST(res == NULL, "set without a value is an error");
+    TEST(strstr(diag, "set requires a value") != NULL, "set names only the missing value");
+    TEST(strstr(diag, "variable name and a value") == NULL,
+         "set does not claim the variable name is missing");
+
+    res = eval_str_capture_stderr("(let)", diag, sizeof(diag));
+    TEST(res == NULL, "let without bindings is an error");
+    TEST(strstr(diag, "let requires a bindings list") != NULL,
+         "let names only the missing bindings list");
+
+    res = eval_str_capture_stderr("(pragma)", diag, sizeof(diag));
+    TEST(res == NULL, "pragma without a directive is an error");
+    TEST(strstr(diag, "Syntax error: pragma requires a directive name") != NULL,
+         "pragma reports its missing directive as a syntax error");
+    TEST(strstr(diag, "Arity error") == NULL, "pragma no longer reports a bare arity error");
+
+    res = eval_str_capture_stderr("(quote 1 2)", diag, sizeof(diag));
+    TEST(res == NULL, "quote rejects extra arguments");
+    TEST(strstr(diag, ":1:10:") != NULL, "quote points at the first extra operand");
+
+    res = eval_str_capture_stderr("(function + 1)", diag, sizeof(diag));
+    TEST(res == NULL, "function rejects extra arguments");
+    TEST(strstr(diag, ":1:13:") != NULL, "function points at the first extra operand");
+}
+
 // Builds a list form nested DEPTH levels deep around the atom 1.
 static char *__nested_form_src(size_t depth) {
     char *src = malloc(depth * 2 + 2);
@@ -3662,6 +3927,7 @@ int main(void) {
     test_std_strings();
     test_range();
     test_list_helpers();
+    test_stdlib_gaps();
     test_long_lists();
     test_stdlib_linearity();
     test_alist();
@@ -3706,6 +3972,7 @@ int main(void) {
     test_robustness();
     test_deep_closure_chain();
     test_malformed_forms();
+    test_error_messages();
     test_reader_nesting_limit();
     test_param_lifetime();
     test_file_name_owned();

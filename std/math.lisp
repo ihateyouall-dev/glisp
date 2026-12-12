@@ -68,6 +68,43 @@
   (assert (number? x) "X must be number")
   (copysign (pow (abs x) (/ 1.0 3.0)) x))
 
+(defun expt (base power)
+  "Returns BASE raised to POWER. An integer BASE with a non-negative integer
+POWER gives an exact result, a bignum when it does not fit in an int; every
+other case is the floating result of pow. Raising zero to zero is an error."
+  (assert (and (number? base) (number? power)) "BASE and POWER must be numbers")
+  (if (and (int? base) (int? power) (>= power 0))
+      (if (and (= base 0) (= power 0))
+          (assert nil "Cannot raise 0 to the power of 0")
+          (let ((result 1)
+                (factor base)
+                (exponent power))
+            ;; Exponentiation by squaring: one multiply per set bit, and a
+            ;; square per halving, so 2^100 never goes through a float.
+            (while (> exponent 0)
+              (if (= (% exponent 2) 1)
+                  (set result (* result factor)))
+              (set exponent (/ exponent 2))
+              (if (> exponent 0)
+                  (set factor (* factor factor))))
+            result))
+      (pow base power)))
+
+(defun isqrt (n)
+  "Returns the integer square root of N: the largest integer whose square is at
+most N. N must be a non-negative integer, and the result is exact for bignums."
+  (assert (and (int? n) (>= n 0)) "N must be a non-negative integer")
+  (if (= n 0)
+      0
+      ;; Newton's method with integer division. Y starts at or above the root
+      ;; and decreases monotonically until it reaches the floor.
+      (let ((x n)
+            (y (/ (+ n 1) 2)))
+        (while (< y x)
+          (set x y)
+          (set y (/ (+ x (/ n x)) 2)))
+        x)))
+
 (defun deg->rad (deg)
   "Convert degrees to radians."
   (assert (number? deg) "DEG must be number")
