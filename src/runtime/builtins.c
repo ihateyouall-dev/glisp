@@ -1494,6 +1494,56 @@ GL_BUILTIN(substring) {
     return gl_value_make_string_take(buf);
 }
 
+// Returns the first index of NEEDLE in HAYSTACK at or after START, or nil.
+GL_BUILTIN(string_search) {
+    EXPECT_RVARGS(2, 3);
+
+    gl_value_t *haystack_val = NTH_VAL(0);
+    gl_value_t *needle_val = NTH_VAL(1);
+    EXPECT_STRING(haystack_val);
+    EXPECT_STRING(needle_val);
+
+    const char *haystack = gl_value_get_string(haystack_val);
+    const char *needle = gl_value_get_string(needle_val);
+    size_t haystack_len = gl_value_string_length(haystack);
+    size_t needle_len = gl_value_string_length(needle);
+
+    size_t start = 0;
+    if (ARGC == 3) {
+        EXPECT_INT(NTH_VAL(2));
+        int64_t requested = gl_value_get_int(NTH_VAL(2));
+        if (requested < 0 || (uint64_t)requested > haystack_len) {
+            __emit_index_error(NTH_LOC(2), requested, haystack_len);
+            return NULL;
+        }
+        start = (size_t)requested;
+    }
+
+    if (needle_len == 0) {
+        return gl_value_make_int((int64_t)start);
+    }
+    if (needle_len > haystack_len - start) {
+        return gl_value_make_nil();
+    }
+
+    // memchr skips to the next candidate and memcmp checks it, so the search
+    // never copies a slice of the haystack for every position.
+    const char *candidate = haystack + start;
+    const char *last = haystack + haystack_len - needle_len;
+    while (candidate <= last) {
+        const char *found = memchr(candidate, needle[0], (size_t)(last - candidate) + 1);
+        if (found == NULL) {
+            break;
+        }
+        if (memcmp(found, needle, needle_len) == 0) {
+            return gl_value_make_int((int64_t)(found - haystack));
+        }
+        candidate = found + 1;
+    }
+
+    return gl_value_make_nil();
+}
+
 GL_BUILTIN(string_upcase) {
     EXPECT_ARGS(1);
 

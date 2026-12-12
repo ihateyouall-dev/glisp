@@ -1879,6 +1879,27 @@ void test_strings(void) {
     TEST(strcmp(gl_value_get_string(eval_str("(substring \"abcdef\" 0 0)")), "") == 0,
          "substring of empty range");
 
+    // The native scan behind the string helpers: it walks the haystack in
+    // place instead of copying a slice for every candidate position.
+    TEST(gl_value_get_int(eval_str("(string-search \"hello\" \"ll\")")) == 2,
+         "string-search match");
+    TEST(gl_value_get_int(eval_str("(string-search \"hello\" \"h\")")) == 0,
+         "string-search at start");
+    TEST(gl_value_get_int(eval_str("(string-search \"hello\" \"\")")) == 0,
+         "string-search empty needle");
+    TEST(eval_str("(string-search \"hello\" \"z\")")->type == GL_VAL_NIL,
+         "string-search absent needle");
+    TEST(eval_str("(string-search \"he\" \"hello\")")->type == GL_VAL_NIL,
+         "string-search needle longer than haystack");
+    TEST(gl_value_get_int(eval_str("(string-search \"hello\" \"l\" 3)")) == 3,
+         "string-search start offset");
+    TEST(eval_str("(string-search \"hello\" \"l\" 4)")->type == GL_VAL_NIL,
+         "string-search start past the last match");
+    TEST(gl_value_get_int(eval_str("(string-search \"hello\" \"\" 5)")) == 5,
+         "string-search empty needle at the end");
+    TEST(eval_expr("(string-search \"abc\" \"a\" 4)") == NULL, "string-search start out of bounds");
+    TEST(eval_expr("(string-search \"abc\" \"a\" -1)") == NULL, "string-search negative start");
+
     TEST(strcmp(gl_value_get_string(eval_str("(string-upcase \"aBc1\")")), "ABC1") == 0,
          "string-upcase");
     TEST(strcmp(gl_value_get_string(eval_str("(string-downcase \"aBc1\")")), "abc1") == 0,
@@ -2035,6 +2056,23 @@ void test_std_strings(void) {
     TEST(eval_str("(string-lines \"\")")->type == GL_VAL_NIL, "string-lines of an empty string");
     TEST(gl_value_get_int(eval_str("(len (string-lines \"single\"))")) == 1,
          "string-lines of one line");
+
+    // The helpers are linear: 20000 pieces, occurrences, or haystack bytes are
+    // enough to catch a per-position substring copy or a double join.
+    TEST(gl_value_get_int(eval_str("(len (string-split (string-repeat \"ab,\" 20000) \",\"))")) ==
+             20001,
+         "string-split of 20000 pieces");
+    TEST(gl_value_get_int(
+             eval_str("(len (string-replace (string-repeat \"ab,\" 20000) \",\" \"-\"))")) == 60000,
+         "string-replace of 20000 occurrences");
+    TEST(gl_value_get_int(eval_str("(string-index (string-append (string-repeat \"a\" 20000) "
+                                   "\"bc\") \"bc\")")) == 20000,
+         "string-index at the end of a 20000-byte haystack");
+    TEST(eval_str("(string-index (string-repeat \"a\" 20000) \"b\")")->type == GL_VAL_NIL,
+         "string-index scans a 20000-byte haystack without a match");
+    TEST(gl_value_get_int(
+             eval_str("(len (string-lines (string-repeat \"abcdefghij\\n\" 20000)))")) == 20000,
+         "string-lines of 20000 lines");
 }
 
 void test_range(void) {

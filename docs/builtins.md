@@ -361,6 +361,7 @@ equal.
 | `(write-string string [file])` | Writes bytes to `file` (default `*stdout*`) and returns the number written. |
 | `(string-append string ...)` | Returns a new string with every argument concatenated. |
 | `(substring string start [end])` | Returns the bytes in `[start, end)`; `end` defaults to the string length. Raises when the range is out of bounds. |
+| `(string-search haystack needle [start])` | First index of `needle` in `haystack` at or after `start` (default `0`), or `nil`. An empty `needle` gives `start`; an out-of-range `start` raises. |
 | `(string-upcase string)` | Returns a copy with ASCII letters uppercased. |
 | `(string-downcase string)` | Returns a copy with ASCII letters lowercased. |
 | `(string->number string)` | Parses the reader's number syntax: an optional `-`, digits, and an optional fractional part. Integer values beyond 64 bits become bignums; returns `nil` for anything else, including overflowing floats. |

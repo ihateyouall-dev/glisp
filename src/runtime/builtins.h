@@ -154,6 +154,8 @@ GL_BUILTIN(string_append);
 
 GL_BUILTIN(substring);
 
+GL_BUILTIN(string_search);
+
 GL_BUILTIN(string_upcase);
 
 GL_BUILTIN(string_downcase);
