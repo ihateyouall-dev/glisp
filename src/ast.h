@@ -37,6 +37,12 @@ VECTOR_DECLARE(struct gl_ast_node_t *, gl_ast_vector);
 typedef struct gl_ast_node_t {
     gl_ast_node_type_t type; /**< Active union member. */
     gl_location_t location;  /**< Source position for diagnostics. */
+    /**
+     * Cached FNV-1a hash of @c value.symbol. Environments use it to probe their
+     * tables without rehashing the name on every evaluation; 0 means "not
+     * computed yet" and is filled in on demand.
+     */
+    uint64_t symbol_hash;
 
     union {
         int64_t integral;
@@ -94,6 +100,9 @@ gl_ast_node_t *gl_ast_make_int(int64_t num, gl_location_t location);
 gl_ast_node_t *gl_ast_make_bignum(const char *digits, gl_location_t location);
 gl_ast_node_t *gl_ast_make_float(long double num, gl_location_t location);
 gl_ast_node_t *gl_ast_make_symbol(const char *sym, gl_location_t location);
+
+/** Returns the cached FNV-1a hash of @p node's symbol name, computing it once. */
+uint64_t gl_ast_symbol_hash(gl_ast_node_t *node);
 gl_ast_node_t *gl_ast_make_cons(gl_ast_node_t *car, gl_ast_node_t *cdr, gl_location_t location);
 gl_ast_node_t *gl_ast_make_string(char *str, gl_location_t location);
 gl_ast_node_t *gl_ast_make_array(gl_ast_array_t array, gl_location_t location);

@@ -12,6 +12,22 @@
 #include <string.h>
 
 /**
+ * FNV-1a hash of a NUL-terminated key.
+ *
+ * Exposed so a caller that already holds a key can cache its hash and reuse it
+ * for every lookup instead of rehashing the string each time.
+ */
+static inline uint64_t gl_hash_str(const char *key) {
+    uint64_t res = 14695981039346656037ULL;
+    const uint64_t prime = 1099511628211ULL;
+    while (*key) {
+        res ^= (uint64_t)(unsigned char)*key++;
+        res *= prime;
+    }
+    return res;
+}
+
+/**
  * Declares a string-keyed hash map named @p Name with values of type @p T.
  *
  * Use HASHMAP_DEFINE(T, Name) in exactly one translation unit. Keys are copied,
@@ -34,6 +50,7 @@
     void Name##_init(Name##_t *map, void (*destroy_fn)(T *), T (*copy_fn)(T));                     \
     void Name##_insert(Name##_t *map, const char *key, T value);                                   \
     T *Name##_get(Name##_t *map, const char *key);                                                 \
+    T *Name##_get_hashed(Name##_t *map, const char *key, uint64_t hash);                           \
     int Name##_remove(Name##_t *map, const char *key);                                             \
     void Name##_destroy(Name##_t *map);
 
@@ -45,15 +62,6 @@
         free(entry->key);                                                                          \
     }                                                                                              \
     VECTOR_DEFINE(Name##Entry_t, Name##Bucket)                                                     \
-    static unsigned long long __##Name##_fnv1a(const char *key) {                                  \
-        unsigned long long res = 14695981039346656037ULL;                                          \
-        const unsigned long long prime = 1099511628211ULL;                                         \
-        while (*key) {                                                                             \
-            res ^= (unsigned char)*key++;                                                          \
-            res *= prime;                                                                          \
-        }                                                                                          \
-        return res;                                                                                \
-    }                                                                                              \
     static void __##Name##_init_buckets(Name##_t *map, size_t count) {                             \
         map->buckets = gl_xcalloc(count, sizeof(Name##Bucket_t));                                  \
         map->buckets_count = count;                                                                \
@@ -69,7 +77,7 @@
             Name##Bucket_t *bucket = &old[i];                                                      \
             for (size_t j = 0; j < bucket->size; ++j) {                                            \
                 Name##Entry_t *entry = Name##Bucket_at(bucket, j);                                 \
-                size_t idx = __##Name##_fnv1a(entry->key) % new_buckets_count;                     \
+                size_t idx = gl_hash_str(entry->key) % new_buckets_count;                          \
                 Name##Bucket_push_back(&map->buckets[idx], *entry);                                \
             }                                                                                      \
             free(bucket->data);                                                                    \
@@ -87,7 +95,8 @@
         if (map->buckets_count == 0) {                                                             \
             __##Name##_init_buckets(map, 4);                                                       \
         }                                                                                          \
-        Name##Bucket_t *bucket = &map->buckets[__##Name##_fnv1a(key) % map->buckets_count];        \
+        uint64_t hash = gl_hash_str(key);                                                          \
+        Name##Bucket_t *bucket = &map->buckets[hash % map->buckets_count];                         \
         for (size_t i = 0; i < bucket->size; ++i) {                                                \
             Name##Entry_t *prev = Name##Bucket_at(bucket, i);                                      \
             if (strcmp(key, prev->key) == 0) {                                                     \
@@ -103,7 +112,7 @@
                 gl_alloc_fail();                                                                   \
             }                                                                                      \
             __##Name##_rehash(map, map->buckets_count * 2);                                        \
-            bucket = &map->buckets[__##Name##_fnv1a(key) % map->buckets_count];                    \
+            bucket = &map->buckets[hash % map->buckets_count];                                     \
         }                                                                                          \
         Name##Entry_t entry;                                                                       \
         entry.key = gl_xstrdup(key);                                                               \
@@ -112,10 +121,13 @@
         ++map->size;                                                                               \
     }                                                                                              \
     T *Name##_get(Name##_t *map, const char *key) {                                                \
+        return Name##_get_hashed(map, key, gl_hash_str(key));                                      \
+    }                                                                                              \
+    T *Name##_get_hashed(Name##_t *map, const char *key, uint64_t hash) {                          \
         if (map->buckets_count == 0) {                                                             \
             return NULL;                                                                           \
         }                                                                                          \
-        Name##Bucket_t *bucket = &map->buckets[__##Name##_fnv1a(key) % map->buckets_count];        \
+        Name##Bucket_t *bucket = &map->buckets[hash % map->buckets_count];                         \
         for (size_t i = 0; i < bucket->size; ++i) {                                                \
             Name##Entry_t *entry = Name##Bucket_at(bucket, i);                                     \
             if (strcmp(key, entry->key) == 0) {                                                    \
@@ -128,7 +140,7 @@
         if (map->buckets_count == 0) {                                                             \
             return 0;                                                                              \
         }                                                                                          \
-        Name##Bucket_t *bucket = &map->buckets[__##Name##_fnv1a(key) % map->buckets_count];        \
+        Name##Bucket_t *bucket = &map->buckets[gl_hash_str(key) % map->buckets_count];             \
         for (size_t i = 0; i < bucket->size; ++i) {                                                \
             Name##Entry_t *entry = Name##Bucket_at(bucket, i);                                     \
             if (strcmp(key, entry->key) == 0) {                                                    \

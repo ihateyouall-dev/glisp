@@ -81,10 +81,11 @@ static gl_value_t *__gl_eval_float(gl_ast_node_t *node) {
 
 static gl_value_t *__gl_eval_symbol(gl_ast_node_t *node) {
     gl_value_t *env = gl_current_env();
-    gl_value_t *res = gl_env_get_var((gl_env_t *)env->val, node->value.symbol);
+    uint64_t hash = gl_ast_symbol_hash(node);
+    gl_value_t *res = gl_env_get_var_hashed((gl_env_t *)env->val, node->value.symbol, hash);
 
     if (!res) {
-        res = gl_env_get_fun((gl_env_t *)env->val, node->value.symbol);
+        res = gl_env_get_fun_hashed((gl_env_t *)env->val, node->value.symbol, hash);
     }
 
     if (!res) {
@@ -486,7 +487,8 @@ static gl_value_t *__gl_eval_tail_impl(gl_ast_node_t *node, size_t *chain) {
 
         if (head->type == GL_AST_SYMBOL) {
             const char *name = head->value.symbol;
-            callee = gl_env_get_callable((gl_env_t *)env->val, name);
+            callee =
+                gl_env_get_callable_hashed((gl_env_t *)env->val, name, gl_ast_symbol_hash(head));
 
             if (callee != NULL && callee->type == GL_VAL_SPFORM) {
                 gl_special_form_t spform = callee->val;
@@ -847,7 +849,8 @@ static gl_value_t *__gl_eval_list(gl_ast_node_t *node, gl_value_t *func_val) {
         }
     } else {
         const char *func_name = func_node->value.symbol;
-        func_val = gl_env_get_callable((gl_env_t *)env->val, func_name);
+        func_val = gl_env_get_callable_hashed((gl_env_t *)env->val, func_name,
+                                              gl_ast_symbol_hash(func_node));
         if (!func_val) {
             char buf[1024];
             char *suggestion = gl_env_suggest_name((gl_env_t *)env->val, func_name);

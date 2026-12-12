@@ -423,8 +423,9 @@ GL_SPECIAL_FORM(set) {
         return NULL;
     }
     const char *var_name = name_node->value.symbol;
+    uint64_t name_hash = gl_ast_symbol_hash(name_node);
 
-    if (gl_env_is_const(env, var_name)) {
+    if (gl_env_is_const_hashed(env, var_name, name_hash)) {
         char buf[256];
         snprintf(buf, sizeof(buf), "Cannot modify constant '%s'", var_name);
         __emit_syntax_error(name_node->location, buf);
@@ -450,7 +451,7 @@ GL_SPECIAL_FORM(set) {
     // Find the nearest environment where var_name is bound
     gl_env_t *target_env = env;
     while (target_env != NULL) {
-        if (gl_env_has_local_var(target_env, var_name)) {
+        if (gl_env_has_local_var_hashed(target_env, var_name, name_hash)) {
             break;
         }
         target_env = target_env->parent ? (gl_env_t *)target_env->parent->val : NULL;
@@ -481,6 +482,7 @@ GL_SPECIAL_FORM(set_global) {
         return NULL;
     }
     const char *var_name = name_node->value.symbol;
+    uint64_t name_hash = gl_ast_symbol_hash(name_node);
 
     gl_ast_node_t *rest = gl_ast_cons_nth_cdr(args, 0);
     gl_ast_node_t *value_form = rest && rest->type == GL_AST_CONS ? rest->value.cons.car : NULL;
@@ -501,7 +503,7 @@ GL_SPECIAL_FORM(set_global) {
     while (global_env->parent != NULL) {
         global_env = (gl_env_t *)global_env->parent->val;
     }
-    if (gl_env_is_const(global_env, var_name)) {
+    if (gl_env_is_const_hashed(global_env, var_name, name_hash)) {
         char buf[256];
         snprintf(buf, sizeof(buf), "Cannot modify constant '%s'", var_name);
         __emit_syntax_error(name_node->location, buf);
@@ -969,7 +971,7 @@ GL_SPECIAL_FORM(function) {
 
     if (func->type == GL_AST_SYMBOL) {
         const char *func_name = func->value.symbol;
-        gl_value_t *res = gl_env_get_callable(env, func_name);
+        gl_value_t *res = gl_env_get_callable_hashed(env, func_name, gl_ast_symbol_hash(func));
 
         if (res == NULL) {
             char buf[512];
@@ -1292,7 +1294,7 @@ GL_SPECIAL_FORM(for) {
         return NULL;
     }
 
-    if (gl_env_is_const(env, iter_name->value.symbol)) {
+    if (gl_env_is_const_hashed(env, iter_name->value.symbol, gl_ast_symbol_hash(iter_name))) {
         char buf[256];
         snprintf(buf, sizeof(buf), "Cannot bind constant '%s'", iter_name->value.symbol);
         __emit_syntax_error(iter_name->location, buf);
@@ -1435,6 +1437,7 @@ GL_SPECIAL_FORM(add_to_list) {
     }
 
     gl_ast_node_t *var_node = args->value.cons.car;
+    gl_ast_node_t *name_node = var_node;
     const char *var_name = NULL;
 
     if (var_node->type == GL_AST_SYMBOL) {
@@ -1445,15 +1448,17 @@ GL_SPECIAL_FORM(add_to_list) {
                var_node->value.cons.cdr && var_node->value.cons.cdr->type == GL_AST_CONS &&
                var_node->value.cons.cdr->value.cons.car &&
                var_node->value.cons.cdr->value.cons.car->type == GL_AST_SYMBOL) {
-        var_name = var_node->value.cons.cdr->value.cons.car->value.symbol;
+        name_node = var_node->value.cons.cdr->value.cons.car;
+        var_name = name_node->value.symbol;
     } else {
         __emit_syntax_error(
             var_node->location,
             "First argument to add-to-list must be a variable symbol or quoted symbol");
         return NULL;
     }
+    uint64_t name_hash = gl_ast_symbol_hash(name_node);
 
-    if (gl_env_is_const(env, var_name)) {
+    if (gl_env_is_const_hashed(env, var_name, name_hash)) {
         char buf[256];
         snprintf(buf, sizeof(buf), "Cannot modify constant '%s'", var_name);
         __emit_syntax_error(var_node->location, buf);
@@ -1503,7 +1508,7 @@ GL_SPECIAL_FORM(add_to_list) {
     // Find the nearest environment where var_name is bound
     gl_env_t *target_env = env;
     while (target_env != NULL) {
-        if (gl_env_has_local_var(target_env, var_name)) {
+        if (gl_env_has_local_var_hashed(target_env, var_name, name_hash)) {
             break;
         }
         target_env = target_env->parent ? (gl_env_t *)target_env->parent->val : NULL;
@@ -1512,7 +1517,7 @@ GL_SPECIAL_FORM(add_to_list) {
         target_env = env;
     }
 
-    gl_value_t *cur_val = gl_env_get_var(env, var_name);
+    gl_value_t *cur_val = gl_env_get_var_hashed(env, var_name, name_hash);
     if (cur_val && cur_val->type != GL_VAL_NIL && cur_val->type != GL_VAL_CONS) {
         gl_error_t *err = gl_make_error(GL_TYPE_ERROR, GL_ERROR, var_node->location,
                                         "Variable in add-to-list must contain a list or nil");
@@ -1619,7 +1624,7 @@ GL_SPECIAL_FORM(defvar) {
         return NULL;
     }
 
-    if (gl_env_is_const(env, name)) {
+    if (gl_env_is_const_hashed(env, name, gl_ast_symbol_hash(name_node))) {
         char buf[256];
         snprintf(buf, sizeof(buf), "Cannot redefine constant '%s'", name);
         __emit_syntax_error(name_node->location, buf);
@@ -1631,7 +1636,7 @@ GL_SPECIAL_FORM(defvar) {
         global_env = (gl_env_t *)global_env->parent->val;
     }
 
-    gl_value_t *existing = gl_env_get_var(global_env, name);
+    gl_value_t *existing = gl_env_get_var_hashed(global_env, name, gl_ast_symbol_hash(name_node));
     if (existing != NULL) {
         return existing;
     }
@@ -1708,8 +1713,9 @@ GL_SPECIAL_FORM(defconst) {
         global_env = (gl_env_t *)global_env->parent->val;
     }
 
-    if (gl_env_is_const(global_env, name)) {
-        gl_value_t *existing = gl_env_get_var(global_env, name);
+    if (gl_env_is_const_hashed(global_env, name, gl_ast_symbol_hash(name_node))) {
+        gl_value_t *existing =
+            gl_env_get_var_hashed(global_env, name, gl_ast_symbol_hash(name_node));
         if (existing && gl_value_compare(existing, val) == 0) {
             return val;
         }

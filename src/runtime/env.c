@@ -343,13 +343,17 @@ void gl_env_set_var(gl_env_t *env, const char *sym, gl_value_t *val) {
 }
 
 int gl_env_has_local_var(gl_env_t *env, const char *sym) {
+    return gl_env_has_local_var_hashed(env, sym, gl_hash_str(sym));
+}
+
+int gl_env_has_local_var_hashed(gl_env_t *env, const char *sym, uint64_t hash) {
     if (env == NULL) {
         return 0;
     }
     if (__gl_env_param_slot(env, sym) != NULL) {
         return 1;
     }
-    return gl_value_table_get(env->variables, sym) != NULL;
+    return gl_value_table_get_hashed(env->variables, sym, hash) != NULL;
 }
 
 void gl_env_set_fun(gl_env_t *env, const char *sym, gl_value_t *val) {
@@ -370,16 +374,21 @@ void gl_env_set_const(gl_env_t *env, const char *sym, gl_value_t *val) {
 }
 
 int gl_env_is_const(gl_env_t *env, const char *sym) {
+    return gl_env_is_const_hashed(env, sym, gl_hash_str(sym));
+}
+
+int gl_env_is_const_hashed(gl_env_t *env, const char *sym, uint64_t hash) {
     if (!sym) {
         return 0;
     }
     while (env != NULL) {
-        if (env->constants != NULL && gl_value_table_get(env->constants, sym) != NULL) {
+        if (env->constants != NULL &&
+            gl_value_table_get_hashed(env->constants, sym, hash) != NULL) {
             return 1;
         }
         // A nearer ordinary binding shadows an outer constant, so a parameter or a
         // let variable named "t" is writable even though the global "t" is not.
-        if (gl_env_has_local_var(env, sym)) {
+        if (gl_env_has_local_var_hashed(env, sym, hash)) {
             return 0;
         }
         env = env->parent != NULL ? (gl_env_t *)env->parent->val : NULL;
@@ -389,13 +398,17 @@ int gl_env_is_const(gl_env_t *env, const char *sym) {
 
 // Lookups walk the parent chain; a NULL result means the name is unbound.
 gl_value_t *gl_env_get_var(gl_env_t *env, const char *sym) {
+    return gl_env_get_var_hashed(env, sym, gl_hash_str(sym));
+}
+
+gl_value_t *gl_env_get_var_hashed(gl_env_t *env, const char *sym, uint64_t hash) {
     while (env != NULL) {
         gl_value_t **slot = __gl_env_param_slot(env, sym);
         if (slot != NULL && *slot != NULL) {
             return *slot;
         }
 
-        gl_value_t **obj = gl_value_table_get(env->variables, sym);
+        gl_value_t **obj = gl_value_table_get_hashed(env->variables, sym, hash);
         if (obj != NULL && *obj != NULL) {
             return *obj;
         }
@@ -406,8 +419,13 @@ gl_value_t *gl_env_get_var(gl_env_t *env, const char *sym) {
 }
 
 gl_value_t *gl_env_get_callable(gl_env_t *env, const char *sym) {
+    return gl_env_get_callable_hashed(env, sym, gl_hash_str(sym));
+}
+
+gl_value_t *gl_env_get_callable_hashed(gl_env_t *env, const char *sym, uint64_t hash) {
     while (env != NULL) {
-        gl_value_t **fun = env->functions ? gl_value_table_get(env->functions, sym) : NULL;
+        gl_value_t **fun =
+            env->functions ? gl_value_table_get_hashed(env->functions, sym, hash) : NULL;
         if (fun != NULL && *fun != NULL) {
             return *fun;
         }
@@ -417,7 +435,7 @@ gl_value_t *gl_env_get_callable(gl_env_t *env, const char *sym) {
             return *slot;
         }
 
-        gl_value_t **var = gl_value_table_get(env->variables, sym);
+        gl_value_t **var = gl_value_table_get_hashed(env->variables, sym, hash);
         if (var != NULL && *var != NULL) {
             return *var;
         }
@@ -428,8 +446,13 @@ gl_value_t *gl_env_get_callable(gl_env_t *env, const char *sym) {
 }
 
 gl_value_t *gl_env_get_fun(gl_env_t *env, const char *sym) {
+    return gl_env_get_fun_hashed(env, sym, gl_hash_str(sym));
+}
+
+gl_value_t *gl_env_get_fun_hashed(gl_env_t *env, const char *sym, uint64_t hash) {
     while (env != NULL) {
-        gl_value_t **obj = env->functions ? gl_value_table_get(env->functions, sym) : NULL;
+        gl_value_t **obj =
+            env->functions ? gl_value_table_get_hashed(env->functions, sym, hash) : NULL;
         if (obj != NULL && *obj != NULL) {
             return *obj;
         }
