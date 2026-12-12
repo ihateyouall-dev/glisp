@@ -2721,6 +2721,40 @@ void test_malformed_forms(void) {
     TEST(eval_str("(lambda)") == NULL, "lambda without parameters is an error");
 }
 
+// Builds a list form nested DEPTH levels deep around the atom 1.
+static char *__nested_form_src(size_t depth) {
+    char *src = malloc(depth * 2 + 2);
+    size_t at = 0;
+    for (size_t i = 0; i < depth; ++i) {
+        src[at++] = '(';
+    }
+    src[at++] = '1';
+    for (size_t i = 0; i < depth; ++i) {
+        src[at++] = ')';
+    }
+    src[at] = '\0';
+    return src;
+}
+
+void test_reader_nesting_limit(void) {
+    // The limit counts enclosing forms: exactly 1000 levels are accepted, and
+    // only deeper input is rejected, as docs/language.md documents.
+    char *src = __nested_form_src(1000);
+    gl_parser_t parser = gl_make_parser(src, "");
+    gl_ast_node_t *node = gl_parser_parse(&parser);
+    TEST(node != NULL, "a form nested exactly 1000 levels deep is accepted");
+    gl_ast_destroy(node);
+    gl_parser_destroy(&parser);
+    free(src);
+
+    src = __nested_form_src(1001);
+    parser = gl_make_parser(src, "");
+    node = gl_parser_parse(&parser);
+    TEST(node == NULL, "a form nested deeper than 1000 levels is rejected");
+    gl_parser_destroy(&parser);
+    free(src);
+}
+
 void test_param_lifetime(void) {
     // The frame that holds the parameter outlives the anonymous function that
     // declared it, so the frame must keep the function alive with it.
@@ -2880,6 +2914,7 @@ int main(void) {
     test_audit_fixes();
     test_robustness();
     test_malformed_forms();
+    test_reader_nesting_limit();
     test_param_lifetime();
     test_file_name_owned();
 
