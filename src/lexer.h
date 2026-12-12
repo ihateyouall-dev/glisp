@@ -39,6 +39,7 @@ typedef struct gl_lex_token_t {
     gl_lex_token_type_t type;     /**< Token kind. */
     gl_lex_token_status_t status; /**< LEX_ERROR for malformed input. */
     char *value;                  /**< Token text for literals and symbols. */
+    const char *error;            /**< Static diagnostic for LEX_ERROR, or NULL. */
 
     gl_location_t location; /**< Position of the token in the source. */
 } gl_lex_token_t;

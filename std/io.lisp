@@ -97,17 +97,20 @@
   (= mode (logand (file-mode file) mode)))
 
 (defun readable? (file)
-  "Returns t if FILE is opened for reading."
-  (file-mode? file file-read))
+  "Returns t if FILE is open and was opened for reading."
+  (assert (file? file) "FILE must be file")
+  (and (open? file) (file-mode? file file-read)))
 
 (defun writable? (file)
-  "Returns t if FILE is opened for writing."
+  "Returns t if FILE is open and was opened for writing."
   (assert (file? file) "FILE must be file")
-  (not (= 0 (logand (file-mode file) (logior file-write file-append)))))
+  (and (open? file)
+       (not (= 0 (logand (file-mode file) (logior file-write file-append))))))
 
 (defun appendable? (file)
-  "Returns t if FILE is opened for appending."
-  (file-mode? file file-append))
+  "Returns t if FILE is open and was opened for appending."
+  (assert (file? file) "FILE must be file")
+  (and (open? file) (file-mode? file file-append)))
 
 (defun open-read (path)
   "Opens PATH for reading."

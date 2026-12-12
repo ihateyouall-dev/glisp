@@ -233,6 +233,9 @@ Integer arithmetic is arbitrary precision. A result that does not fit in 64 bits
 becomes a bignum instead of wrapping; bignums print as plain digits, compare
 exactly, and report their type as `bignum`.
 
+Finite floats print with a decimal point or an exponent. The non-finite values
+print canonically as `inf`, `-inf`, and `nan`.
+
 ### Math
 
 All of these return floats.
@@ -260,6 +263,13 @@ All of these return floats.
 symbols and strings by content, and lists/arrays/vectors element-wise.
 Functions compare by name (or identity for anonymous functions). A single
 argument is always equal to itself.
+
+The ordered comparisons form a total order over every value kind, so `<` and
+the mirrored `>` agree and sorting is deterministic. Lists compare
+lexicographically, which makes a proper prefix sort before the longer list,
+just like arrays and vectors. NaN is the exception: it is unordered, so every
+ordered comparison with a NaN is false. `sort` gives it a deterministic place
+instead, after every other number.
 
 ### Pairs and lists
 
@@ -348,8 +358,9 @@ equal.
 
 #### Mode strings
 
-`open` accepts `"r"`, `"w"`, or `"a"`, optionally combined with `+` and/or `b`
-(e.g. `"r+"`, `"wb"`, `"a+"`). `w` truncates; `a` appends.
+`open` accepts `"r"`, `"w"`, or `"a"`, optionally followed by `"+"` and/or `"b"`
+(each at most once, in either order; e.g. `"r+"`, `"w+b"`, `"rb+"`). The lone
+`"+"` is shorthand for read/write, like `"r+"`. `w` truncates; `a` appends.
 
 #### Mode bitmask
 

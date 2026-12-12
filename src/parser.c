@@ -14,9 +14,9 @@
 #include <stdlib.h>
 #include <string.h>
 
-// Deeper nesting than this is reported as an error: the parser recurses once
-// per bracket, so a runaway input has to end with a diagnostic instead of a
-// crash.
+// A form nested more than this many levels deep is reported as an error: the
+// parser recurses once per bracket, so a runaway input has to end with a
+// diagnostic instead of a crash.
 static const size_t GL_MAX_PARSE_DEPTH = 1000;
 
 void gl_parser_init(gl_parser_t *parser, const char *src, const char *name) {
@@ -99,7 +99,9 @@ static gl_ast_node_t *__gl_parser_parse_form(gl_parser_t *parser);
 
 // Parses one expression and keeps the recursive descent within its budget.
 static gl_ast_node_t *__gl_parser_parse_expression(gl_parser_t *parser) {
-    if (parser->depth >= GL_MAX_PARSE_DEPTH) {
+    // parser->depth counts the enclosing expressions, so a form nested exactly
+    // GL_MAX_PARSE_DEPTH levels deep is still within the documented limit.
+    if (parser->depth > GL_MAX_PARSE_DEPTH) {
         gl_lex_token_t token = __gl_parser_current_token(parser);
         gl_diagnostic_report_error(gl_make_error(GL_SYNTAX_ERROR, GL_ERROR, token.location,
                                                  "Maximum nesting depth exceeded"));
@@ -214,11 +216,11 @@ static gl_ast_node_t *__gl_parser_parse_form(gl_parser_t *parser) {
         res = __gl_parser_parse_symbol(parser);
         break;
     case GL_LEX_STRLITERAL:
-        if (token.status == LEX_ERROR) { // Unterminated string literal
+        if (token.status == LEX_ERROR) {
+            const char *message =
+                token.error != NULL ? token.error : "Unterminated string, expected '\"' to close";
             gl_diagnostic_report_error(
-                gl_make_error(GL_SYNTAX_ERROR, GL_ERROR, token.location,
-
-                              "Unterminated string, expected '\"' to close"));
+                gl_make_error(GL_SYNTAX_ERROR, GL_ERROR, token.location, (char *)message));
             break;
         }
         res = __gl_parser_parse_string(parser);

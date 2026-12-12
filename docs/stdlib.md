@@ -271,9 +271,9 @@ escape for a literal `{}` either.
 | :--- | :--- |
 | `(closed? file)` | True when `file` is not open. |
 | `(file-mode? file mode)` | True when **all** bits of `mode` are set. |
-| `(readable? file)` | True when `file` has `file-read`. |
-| `(writable? file)` | True when `file` has `file-write` or `file-append`. |
-| `(appendable? file)` | True when `file` has `file-append`. |
+| `(readable? file)` | True when `file` is open and has `file-read`. |
+| `(writable? file)` | True when `file` is open and has `file-write` or `file-append`. |
+| `(appendable? file)` | True when `file` is open and has `file-append`. |
 | `(open-read path)` | Opens `path` with mode `file-read` (`"r"`). |
 | `(open-write path)` | Opens `path` with mode `file-write` (`"w"`, truncates). |
 | `(open-append path)` | Opens `path` with mode `file-append` (`"a"`). |
@@ -297,6 +297,7 @@ Modes are integers and can be combined with `logior` and inspected with
 (writable? f)       ; => t
 (appendable? f)     ; => nil
 (close f)
+(readable? f)       ; => nil: the file is no longer open
 ```
 
 See [builtins.md](builtins.md#io) for the full `open` mode rules.

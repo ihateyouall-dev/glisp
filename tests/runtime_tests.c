@@ -88,6 +88,61 @@ static gl_value_t *eval_expr(const char *src) {
     return res;
 }
 
+// Evaluates SRC with stderr redirected to a temporary file, then copies the
+// captured diagnostics into OUT so a test can assert on the message.
+static gl_value_t *eval_str_capture_stderr(const char *src, char *out, size_t out_size) {
+    if (out_size == 0) {
+        return eval_str(src);
+    }
+    out[0] = '\0';
+
+    FILE *capture = tmpfile();
+    if (capture == NULL) {
+        return eval_str(src);
+    }
+
+    fflush(stderr);
+#ifdef _WIN32
+    int saved = _dup(_fileno(stderr));
+    if (saved < 0) {
+        fclose(capture);
+        return eval_str(src);
+    }
+    if (_dup2(_fileno(capture), _fileno(stderr)) != 0) {
+        _close(saved);
+        fclose(capture);
+        return eval_str(src);
+    }
+#else
+    int saved = dup(fileno(stderr));
+    if (saved < 0) {
+        fclose(capture);
+        return eval_str(src);
+    }
+    if (dup2(fileno(capture), fileno(stderr)) < 0) {
+        close(saved);
+        fclose(capture);
+        return eval_str(src);
+    }
+#endif
+
+    gl_value_t *res = eval_str(src);
+    fflush(stderr);
+#ifdef _WIN32
+    _dup2(saved, _fileno(stderr));
+    _close(saved);
+#else
+    dup2(saved, fileno(stderr));
+    close(saved);
+#endif
+
+    rewind(capture);
+    size_t got = fread(out, 1, out_size - 1, capture);
+    out[got] = '\0';
+    fclose(capture);
+    return res;
+}
+
 static gl_value_t *__test_tail_call_site(gl_location_t called_at, gl_function_args_t *args) {
     (void)called_at;
     (void)args;
@@ -156,6 +211,7 @@ void test_cyclic_values(void) {
     gl_value_t *vec = gl_value_make_vector();
     gl_gc_push_root(vec);
     gl_value_vector_push_back(gl_value_get_vector(vec), vec);
+    gl_gc_collect();
 
     char *text = capture_fprint(vec);
     TEST(text != NULL && strcmp(text, "{#<cycle>}") == 0,
@@ -183,6 +239,7 @@ void test_cyclic_values(void) {
     gl_gc_push_root(right);
     gl_value_vector_push_back(gl_value_get_vector(left), right);
     gl_value_vector_push_back(gl_value_get_vector(right), left);
+    gl_gc_collect();
     text = capture_fprint(left);
     TEST(text != NULL && strcmp(text, "{{#<cycle>}}") == 0, "a mutual cycle prints a marker");
     free(text);
@@ -198,6 +255,7 @@ void test_cyclic_values(void) {
     gl_gc_push_root(tail);
     gl_value_get_cons(head)->cdr = middle;
     gl_value_get_cons(middle)->cdr = tail;
+    gl_gc_collect();
     text = capture_fprint(head);
     TEST(text != NULL && strstr(text, "#<cycle>") != NULL, "a detached cons cycle prints a marker");
     free(text);
@@ -216,6 +274,7 @@ void test_cyclic_values(void) {
     gl_value_t *map = gl_value_make_hashmap();
     gl_gc_push_root(map);
     gl_value_hashmap_insert(gl_value_get_hashmap(map), "self", map);
+    gl_gc_collect();
     gl_value_t *map_copy = gl_value_copy(map);
     gl_gc_push_root(map_copy);
     TEST(*gl_value_hashmap_get(gl_value_get_hashmap(map_copy), "self") == map_copy,
@@ -309,6 +368,53 @@ void test_robustness(void) {
     TEST(levels == 80000 && gl_value_get_int(cur) == 0,
          "a deeply nested value survives a collection");
     gl_gc_roots_release(mark);
+}
+
+// Nested closures whose environments also form a parent chain: tracing used to
+// recurse once per environment parent, so 75000 links overflowed the C stack
+// during a collection.
+void test_deep_closure_chain(void) {
+    static const char *const previous = "__test_gc_closure_previous";
+
+    size_t mark = gl_gc_root_mark();
+    gl_value_t *closure = gl_value_make_function("base", NULL, NULL, gl_global_env);
+    gl_value_t *outer = gl_global_env;
+
+    for (size_t i = 0; i < 75000; ++i) {
+        gl_value_t *env = gl_value_make_env(gl_make_env(outer));
+        gl_env_bind_param((gl_env_t *)env->val, previous, closure);
+        closure = gl_value_make_function("wrap", NULL, NULL, env);
+        outer = env;
+    }
+
+    // Only the youngest closure is rooted; every older closure is reachable
+    // through the chain the collector has to trace.
+    gl_gc_push_root(closure);
+    gl_gc_collect();
+
+    size_t depth = 0;
+    gl_value_t *cur = closure;
+    while (cur != NULL && cur->type == GL_VAL_FUNCTION) {
+        gl_value_t *env = gl_value_get_function(cur)->closure;
+        if (env == NULL || env->type != GL_VAL_ENV) {
+            break;
+        }
+        gl_value_t *older = gl_env_get_var((gl_env_t *)env->val, previous);
+        if (older == NULL) {
+            break;
+        }
+        cur = older;
+        ++depth;
+    }
+    TEST(depth == 75000, "a chain of 75000 nested closures survives a forced collection");
+    TEST(cur != NULL && cur->type == GL_VAL_FUNCTION &&
+             strcmp(gl_value_get_function(cur)->name, "base") == 0,
+         "the oldest closure in the chain is still reachable");
+
+    // Dropping the only root frees the whole chain through the sweep, which
+    // must not overflow either.
+    gl_gc_roots_release(mark);
+    gl_gc_collect();
 }
 
 void test_audit_fixes(void) {
@@ -500,6 +606,18 @@ void test_second_audit_fixes(void) {
     TEST(gl_value_get_int(eval_str("(cdr (cdr atl-x))")) == 2,
          "add-to-list keeps the improper tail");
 
+    // An improper tail is still an element, so the duplicate scan must see it.
+    eval_str("(defvar atl-dup (cons 1 2))");
+    TEST(gl_value_compare(eval_str("(add-to-list atl-dup 2 t)"), eval_str("(cons 1 2)")) == 0,
+         "add-to-list appends only when the improper tail is not a duplicate");
+    TEST(gl_value_get_int(eval_str("(car atl-dup)")) == 1,
+         "add-to-list keeps the head when the improper tail duplicates");
+    TEST(gl_value_get_int(eval_str("(cdr atl-dup)")) == 2,
+         "add-to-list keeps the improper tail when it duplicates");
+    eval_str("(defvar atl-dup-head (cons 1 2))");
+    TEST(gl_value_compare(eval_str("(add-to-list atl-dup-head 2)"), eval_str("(cons 1 2)")) == 0,
+         "add-to-list prepends only when the improper tail is not a duplicate");
+
     // Reader and math edge cases.
     TEST(strcmp(gl_value_get_string(eval_str("\"a\\\"b\"")), "a\"b") == 0,
          "an escaped quote does not end a string");
@@ -579,6 +697,35 @@ void test_math_audit_fixes(void) {
     TEST(gl_value_get_bool(eval_str("(approx= (asinh (pow 10.0 100)) 230.95165647996452)")) == 1,
          "asinh does not overflow for a huge argument");
 
+    // A NaN input must neither reach a domain assertion nor the sign-mirroring
+    // recursion: every inverse hyperbolic function returns NaN for NaN.
+    TEST(gl_value_get_bool(eval_str("(not (= (asinh (/ 0.0 0.0)) (asinh (/ 0.0 0.0))))")) == 1,
+         "asinh of NaN is NaN");
+    TEST(gl_value_get_bool(eval_str("(not (= (acosh (/ 0.0 0.0)) (acosh (/ 0.0 0.0))))")) == 1,
+         "acosh of NaN is NaN");
+    TEST(gl_value_get_bool(eval_str("(not (= (atanh (/ 0.0 0.0)) (atanh (/ 0.0 0.0))))")) == 1,
+         "atanh of NaN is NaN");
+    TEST(gl_value_get_bool(eval_str("(not (= (acoth (/ 0.0 0.0)) (acoth (/ 0.0 0.0))))")) == 1,
+         "acoth of NaN is NaN");
+    TEST(gl_value_get_bool(eval_str("(not (= (asech (/ 0.0 0.0)) (asech (/ 0.0 0.0))))")) == 1,
+         "asech of NaN is NaN");
+    TEST(gl_value_get_bool(eval_str("(not (= (acsch (/ 0.0 0.0)) (acsch (/ 0.0 0.0))))")) == 1,
+         "acsch of NaN is NaN");
+
+    // The infinities take their limits instead of asserting or overflowing.
+    TEST(gl_value_get_bool(eval_str("(= (asinh (/ -1.0 0.0)) (/ -1.0 0.0))")) == 1,
+         "asinh of negative infinity is negative infinity");
+    TEST(gl_value_get_bool(eval_str("(= (acosh (/ 1.0 0.0)) (/ 1.0 0.0))")) == 1,
+         "acosh of positive infinity is positive infinity");
+    TEST(gl_value_get_bool(eval_str("(not (= (acosh (/ -1.0 0.0)) (acosh (/ -1.0 0.0))))")) == 1,
+         "acosh of negative infinity is NaN");
+    TEST(gl_value_get_bool(eval_str("(not (= (atanh (/ 1.0 0.0)) (atanh (/ 1.0 0.0))))")) == 1,
+         "atanh of infinity is NaN");
+    TEST(gl_value_get_bool(eval_str("(= (asech (/ 1.0 0.0)) 0.0)")) == 1,
+         "asech of positive infinity is zero");
+    TEST(gl_value_get_bool(eval_str("(= (acsch (/ 1.0 0.0)) 0.0)")) == 1,
+         "acsch of positive infinity is zero");
+
     TEST(gl_value_get_bool(eval_str("(= (rem 5.0 (/ 1.0 0.0)) 5.0)")) == 1,
          "rem with an infinite divisor");
     TEST(gl_value_get_bool(eval_str("(= (mod 5.0 (/ 1.0 0.0)) 5.0)")) == 1,
@@ -630,6 +777,10 @@ void test_math_audit_fixes(void) {
          "a function prints with a tag");
     TEST(strcmp(gl_value_get_string(eval_str("(to-string (/ 1.0 0.0))")), "inf") == 0,
          "an infinity prints without a fractional suffix");
+    TEST(strcmp(gl_value_get_string(eval_str("(to-string (/ -1.0 0.0))")), "-inf") == 0,
+         "a negative infinity prints as -inf");
+    TEST(strcmp(gl_value_get_string(eval_str("(to-string (/ 0.0 0.0))")), "nan") == 0,
+         "NaN prints as nan");
     TEST(gl_value_get_bool(eval_str("(not (string-ends-with? (to-string (/ 0.0 0.0)) \".0\"))")) ==
              1,
          "NaN prints without a fractional suffix");
@@ -1069,6 +1220,24 @@ void test_bignum_arithmetic(void) {
          "remainder keeps bignum precision");
     TEST(gl_value_get_int(eval_str("(gcd (factorial 100) (- (factorial 100) 1))")) == 1,
          "gcd handles bignums");
+    TEST(gl_value_get_bool(eval_str("(= (gcd (factorial 30) (factorial 29)) (factorial 29))")) == 1,
+         "gcd of bignums does not overflow");
+    TEST(gl_value_get_bool(eval_str("(= (lcm (factorial 30) (factorial 29)) (factorial 30))")) == 1,
+         "lcm of bignums does not overflow");
+    TEST(__gl_has_text(
+             eval_str("(lcm 100000000000000000000000000000 40000000000000000000000000000)"),
+             "200000000000000000000000000000"),
+         "lcm of large integers stays exact");
+    TEST(__gl_has_text(eval_str("(factorial 30)"), "265252859812191058636308480000000"),
+         "factorial of 30 is an exact bignum");
+    TEST(gl_value_get_bool(eval_str("(= (min 340282366920938463463374607431768211456 5) 5)")) == 1,
+         "min compares a bignum exactly");
+    TEST(gl_value_get_bool(eval_str("(= (max 340282366920938463463374607431768211456 5) "
+                                    "340282366920938463463374607431768211456)")) == 1,
+         "max returns the bignum above the int range");
+    TEST(gl_value_get_bool(eval_str("(= (min (- 0 340282366920938463463374607431768211456) 5) "
+                                    "(- 0 340282366920938463463374607431768211456))")) == 1,
+         "min keeps the negative bignum");
     TEST(__gl_has_text(eval_str("(string->number \"9223372036854775808\")"), "9223372036854775808"),
          "string->number produces bignums");
     TEST(__gl_has_text(eval_str("(string->number \"-9223372036854775809\")"),
@@ -1351,6 +1520,14 @@ void test_float_printing(void) {
          "large integral float stays in fixed form");
     TEST(strcmp(gl_value_get_string(eval_str("(to-string (/ 1.0 3.0))")), "0.333333333333333") == 0,
          "float keeps fifteen significant digits");
+
+    // Non-finite floats have one canonical, documented spelling each.
+    TEST(strcmp(gl_value_get_string(eval_str("(to-string (/ 1.0 0.0))")), "inf") == 0,
+         "positive infinity prints as inf");
+    TEST(strcmp(gl_value_get_string(eval_str("(to-string (/ -1.0 0.0))")), "-inf") == 0,
+         "negative infinity prints as -inf");
+    TEST(strcmp(gl_value_get_string(eval_str("(to-string (/ 0.0 0.0))")), "nan") == 0,
+         "NaN prints as nan");
 }
 
 void test_typeid(void) {
@@ -1609,6 +1786,59 @@ void test_long_lists(void) {
          "all? over a long list");
 }
 
+// The collections below are run on 20000 elements: a quadratic loop would not
+// finish inside the suite, so correct results here are a linearity check too.
+void test_stdlib_linearity(void) {
+    TEST(eval_str("(set linear-list (range 0 20000))") != NULL, "build the 20000 element list");
+
+    // flatten: empty, nested, and improper inputs keep their documented shape.
+    TEST(eval_str("(flatten nil)")->type == GL_VAL_NIL, "flatten of nil is nil");
+    TEST(eval_str("(flatten (list (list)))")->type == GL_VAL_NIL,
+         "flatten of an empty nested list is nil");
+    TEST(gl_value_get_bool(
+             eval_str("(= (flatten (list 1 (list 2 (list 3 4)) 5)) (list 1 2 3 4 5))")) == 1,
+         "flatten keeps nested order");
+    TEST(gl_value_get_bool(eval_str("(= (flatten (cons 1 2)) (list 1 2))")) == 1,
+         "flatten keeps an improper tail");
+    TEST(gl_value_get_bool(eval_str("(= (flatten (list (cons 1 2) 3)) (list 1 2 3))")) == 1,
+         "flatten keeps an improper tail inside a list");
+    TEST(gl_value_get_int(eval_str("(len (flatten linear-list))")) == 20000,
+         "flatten stays linear over 20000 elements");
+
+    // map/filter/take/drop must walk the same 20000 element list without
+    // resegmenting or copying its remaining tail on every step.
+    TEST(gl_value_get_int(eval_str("(len (map identity linear-list))")) == 20000,
+         "map stays linear over 20000 elements");
+    TEST(gl_value_get_int(eval_str("(car (map identity (list 7 8)))")) == 7,
+         "map keeps the first element");
+    TEST(gl_value_get_int(eval_str("(len (filter (lambda (x) (> x 19998)) linear-list))")) == 1,
+         "filter stays linear over 20000 elements");
+    TEST(gl_value_get_int(eval_str("(len (take linear-list 20000))")) == 20000,
+         "take stays linear over 20000 elements");
+    TEST(gl_value_get_int(eval_str("(len (drop linear-list 10000))")) == 10000,
+         "drop stays linear over 20000 elements");
+
+    // any? and all? used to reject a proper list when the predicate stopped the
+    // walk before the end; the remainder is a proper list, not an improper tail.
+    TEST(gl_value_get_bool(eval_str("(any? even? (list 2 4 6))")) == 1,
+         "any? accepts a proper list that matches early");
+    TEST(gl_value_get_bool(eval_str("(all? odd? (list 1 3 5))")) == 1,
+         "all? accepts a proper list that fails early");
+
+    // The pad helpers repeat spaces by doubling, so a wide pad is linear.
+    TEST(gl_value_get_int(eval_str("(len (string-pad-left \"x\" 20000))")) == 20000,
+         "string-pad-left stays linear");
+    TEST(gl_value_get_int(eval_str("(len (string-pad-right \"x\" 20000))")) == 20000,
+         "string-pad-right stays linear");
+    TEST(strcmp(gl_value_get_string(eval_str("(get (string-pad-left \"x\" 20000) 19999)")), "x") ==
+             0,
+         "string-pad-left puts the text on the right");
+    TEST(strcmp(gl_value_get_string(eval_str("(get (string-pad-right \"x\" 20000) 0)")), "x") == 0,
+         "string-pad-right puts the text on the left");
+    TEST(strcmp(gl_value_get_string(eval_str("(string-pad-left \"abc\" 2)")), "abc") == 0,
+         "string-pad-left does not truncate");
+}
+
 void test_alist(void) {
     eval_str("(set sample-alist (list (cons \"a\" 1) (cons \"b\" 2)))");
 
@@ -1715,6 +1945,124 @@ void test_sort(void) {
     TEST(eval_str("(sort nil)")->type == GL_VAL_NIL, "sort nil");
     TEST(gl_value_get_int(eval_str("(let ((v {3 1 2})) (sort v) (get v 0))")) == 3,
          "sort leaves the source collection unchanged");
+}
+
+// The type ranks define a total order across value kinds; every ordered
+// comparison must agree with its mirror, and exactly one of <, > or = holds.
+static int __test_total_order_pair(const char *lhs, const char *rhs) {
+    char source[1024];
+    int written = snprintf(source, sizeof(source),
+                           "(let ((a %s) (b %s)) "
+                           "(and (= (< a b) (> b a)) "
+                           "(= (> a b) (< b a)) "
+                           "(= (<= a b) (>= b a)) "
+                           "(= (>= a b) (<= b a)) "
+                           "(= (<= a b) (or (< a b) (= a b))) "
+                           "(= (>= a b) (or (> a b) (= a b))) "
+                           "(= (+ (if (< a b) 1 0) (if (> a b) 1 0) (if (= a b) 1 0)) 1)))",
+                           lhs, rhs);
+    if (written < 0 || (size_t)written >= sizeof(source)) {
+        return 0;
+    }
+    gl_value_t *res = eval_str(source);
+    return res != NULL && gl_value_get_bool(res) == 1;
+}
+
+// IEEE leaves NaN unordered: no ordered comparison with it may be true, while
+// gl_value_compare still gives sorting a deterministic place for it.
+static int __test_nan_unordered(const char *lhs, const char *rhs) {
+    char source[512];
+    int written = snprintf(source, sizeof(source),
+                           "(let ((a %s) (b %s)) "
+                           "(and (not (< a b)) (not (< b a)) "
+                           "(not (> a b)) (not (> b a)) "
+                           "(not (<= a b)) (not (<= b a)) "
+                           "(not (>= a b)) (not (>= b a)) "
+                           "(not (= a b)) (not (= b a))))",
+                           lhs, rhs);
+    if (written < 0 || (size_t)written >= sizeof(source)) {
+        return 0;
+    }
+    gl_value_t *res = eval_str(source);
+    return res != NULL && gl_value_get_bool(res) == 1;
+}
+
+void test_total_value_order(void) {
+    const char *numbers[] = {"1", "1.5", "(pow 10 40)"};
+    const char *kinds[] = {"nil", "\"text\"", "'sym",   "(list 1)",
+                           "[1]", "{1}",      "(hash)", "(lambda (x) x)"};
+
+    for (size_t i = 0; i < sizeof(numbers) / sizeof(numbers[0]); ++i) {
+        for (size_t j = 0; j < sizeof(kinds) / sizeof(kinds[0]); ++j) {
+            char label[160];
+            snprintf(label, sizeof(label), "%s orders consistently with %s", numbers[i], kinds[j]);
+            TEST(__test_total_order_pair(numbers[i], kinds[j]), label);
+        }
+    }
+
+    // A shorter proper prefix sorts first, exactly like arrays and vectors; a
+    // longer list must not also sort before its prefix.
+    TEST(gl_value_get_bool(eval_str("(< (list 1) (list 1 2))")) == 1, "a list prefix sorts first");
+    TEST(gl_value_get_bool(eval_str("(< (list 1 2) (list 1))")) == 0,
+         "a longer list does not sort before its prefix");
+    TEST(gl_value_get_bool(eval_str("(> (list 1 2) (list 1))")) == 1,
+         "a longer list sorts after its prefix");
+    TEST(gl_value_get_bool(eval_str("(<= (list 1) (list 1 2))")) == 1,
+         "a list prefix is less than or equal to the longer list");
+    TEST(gl_value_get_bool(eval_str("(= (list 1) (list 1 2))")) == 0,
+         "a list prefix is not equal to the longer list");
+    TEST(gl_value_get_bool(eval_str("(< (list 1 (list 2)) (list 1 (list 2) 3))")) == 1,
+         "a nested list prefix sorts first");
+    TEST(gl_value_get_bool(eval_str("(< (list 1 (list 2) 3) (list 1 (list 2)))")) == 0,
+         "a nested longer list does not sort before its prefix");
+    TEST(gl_value_get_bool(eval_str("(< [1] [1 2])")) == 1, "an array prefix sorts first");
+    TEST(gl_value_get_bool(eval_str("(< [1 2] [1])")) == 0,
+         "a longer array does not sort before its prefix");
+    TEST(gl_value_get_bool(eval_str("(< {1} {1 2})")) == 1, "a vector prefix sorts first");
+    TEST(gl_value_get_bool(eval_str("(< {1 2} {1})")) == 0,
+         "a longer vector does not sort before its prefix");
+
+    // NaN is unordered by every comparison but still has a deterministic place
+    // in the sort order: after every other number.
+    const char *nan = "(/ 0.0 0.0)";
+    const char *nan_others[] = {"1",        "1.5", "(pow 10 40)", "nil",    "\"text\"",      "'sym",
+                                "(list 1)", "[1]", "{1}",         "(hash)", "(lambda (x) x)"};
+    for (size_t i = 0; i < sizeof(nan_others) / sizeof(nan_others[0]); ++i) {
+        char label[160];
+        snprintf(label, sizeof(label), "NaN is unordered with %s", nan_others[i]);
+        TEST(__test_nan_unordered(nan, nan_others[i]), label);
+    }
+    TEST(__test_nan_unordered(nan, nan), "NaN is unordered with itself");
+    TEST(gl_value_compare(eval_str("(sort (vector (/ 0.0 0.0) 2 \"a\" 1))"),
+                          eval_str("(sort (vector 1 \"a\" 2 (/ 0.0 0.0)))")) == 0,
+         "sorting with NaN does not depend on the input order");
+    TEST(gl_value_compare(eval_str("(sort (list (/ 0.0 0.0) 2 1 nil 'sym))"),
+                          eval_str("(sort (list 'sym nil 1 2 (/ 0.0 0.0)))")) == 0,
+         "sorting a list with NaN does not depend on the input order");
+    TEST(
+        strcmp(gl_value_get_string(eval_str("(to-string (get (sort (vector 2 (/ 0.0 0.0) 1)) 2))")),
+               "nan") == 0,
+        "NaN sorts after finite numbers");
+
+    // Mixed-type sorts have one fixed order, so swapping the input order cannot
+    // change the relative order of the values.
+    TEST(gl_value_get_bool(eval_str("(= (sort (vector \"a\" 1)) (sort (vector 1 \"a\")))")) == 1,
+         "a mixed-type vector sorts deterministically");
+    TEST(gl_value_get_bool(eval_str(
+             "(= (sort (list \"a\" 1 nil 'sym [2])) (sort (list [2] 'sym nil 1 \"a\")))")) == 1,
+         "a mixed-type list sorts deterministically");
+
+    // A boolean key partitions the collection without reordering either group.
+    TEST(gl_value_get_bool(eval_str("(= (sort-by even? '(1 2 3 4 5 6)) (list 1 3 5 2 4 6))")) == 1,
+         "sort-by groups a boolean key stably");
+    TEST(gl_value_get_bool(eval_str("(= (sort-by even? '(6 5 4 3 2 1)) (list 5 3 1 6 4 2))")) == 1,
+         "sort-by keeps a reversed boolean partition stable");
+    TEST(gl_value_get_bool(
+             eval_str("(= (filter even? (sort-by even? '(1 2 3 4 5 6))) (list 2 4 6))")) == 1,
+         "sort-by keeps evens in their original order");
+    TEST(gl_value_get_bool(
+             eval_str("(= (filter even? (sort-by even? '(6 5 4 3 2 1))) (list 6 4 2))")) == 1,
+         "sort-by keeps reversed evens in their original order");
 }
 
 void test_let(void) {
@@ -1905,6 +2253,43 @@ void test_macros(void) {
     eval_str("(defmacro endless-tail () '(endless-tail))");
     eval_str("(defun tail-macro-loop () (endless-tail))");
     TEST(eval_expr("(tail-macro-loop)") == NULL, "runaway tail macro expansion reports an error");
+
+    // A macro call is expanded once and reused: the loop must still run every
+    // iteration, and redefining the macro must discard the cached expansion.
+    eval_str("(defmacro cached-bump (place) `(set ,place (+ ,place 1)))");
+    TEST(gl_value_get_int(eval_str("(let ((i 0) (n 0)) "
+                                   "(while (< i 1000) (cached-bump n) (set i (+ i 1))) n)")) ==
+             1000,
+         "a macro cached in a loop counts every iteration");
+    TEST(gl_value_get_int(eval_str("(let ((i 0) (n 0)) "
+                                   "(while (< i 100) "
+                                   "(cond ((= (% i 2) 0) (incf n)) (t (incf n 2))) "
+                                   "(set i (+ i 1))) n)")) == 150,
+         "cond and incf cached in a loop count every iteration");
+
+    eval_str("(defmacro cached-redef () 1)");
+    eval_str("(defun cached-redef-call () (cached-redef))");
+    TEST(gl_value_get_int(eval_str("(cached-redef-call)")) == 1,
+         "a macro call uses its cached expansion");
+    eval_str("(defmacro cached-redef () 2)");
+    TEST(gl_value_get_int(eval_str("(cached-redef-call)")) == 2,
+         "redefining a macro invalidates the cached expansion");
+
+    eval_str("(defmacro cached-runaway () '(cached-runaway))");
+    eval_str("(defun cached-runaway-call () (cached-runaway))");
+    TEST(eval_expr("(cached-runaway-call)") == NULL,
+         "a recursive macro still hits the expansion limit");
+
+    // The cache holds syntax, not values: a self-containing value passed through
+    // a cached expansion is the same value afterwards.
+    eval_str("(set cached-cycle {})");
+    eval_str("(push cached-cycle cached-cycle)");
+    eval_str("(defmacro cached-hold (x) x)");
+    eval_str("(defun cached-hold-value () (cached-hold cached-cycle))");
+    TEST(gl_value_compare(eval_str("(cached-hold-value)"), eval_str("cached-cycle")) == 0,
+         "a cached expansion leaves a self-containing value intact");
+    TEST(eval_str("(eval cached-cycle)") == NULL,
+         "a self-containing value still cannot be evaluated as code");
 }
 
 void test_load_relative(void) {
@@ -2495,6 +2880,12 @@ void test_io(void) {
     TEST(gl_value_get_bool(eval_str("(open? io-file)")) == 0, "open? on closed file");
     TEST(gl_value_get_int(eval_str("(file-mode io-file)")) == (GL_FILE_READ | GL_FILE_WRITE),
          "file-mode survives close");
+    TEST(gl_value_get_bool(eval_str("(readable? io-file)")) == 0,
+         "readable? is nil on a closed file");
+    TEST(gl_value_get_bool(eval_str("(writable? io-file)")) == 0,
+         "writable? is nil on a closed file");
+    TEST(gl_value_get_bool(eval_str("(appendable? io-file)")) == 0,
+         "appendable? is nil on a closed file");
     TEST(eval_expr("(eof? io-file)") == NULL, "eof? on closed file fails");
     TEST(eval_expr("(flush io-file)") == NULL, "flush on closed file fails");
     TEST(eval_expr("(open? 1)") == NULL, "open? rejects non-file");
@@ -2533,6 +2924,8 @@ void test_io(void) {
     TEST(gl_value_get_bool(eval_str("(appendable? io-file)")) == 1, "append file is appendable");
     TEST(gl_value_get_bool(eval_str("(readable? io-file)")) == 0, "append file is not readable");
     eval_str("(close io-file)");
+    TEST(gl_value_get_bool(eval_str("(appendable? io-file)")) == 0,
+         "appendable? is nil after an append stream is closed");
 
     snprintf(src, sizeof(src), "(set io-file (open-write \"%s\"))", path);
     TEST(eval_str(src) != NULL, "open-write helper");
@@ -2545,6 +2938,48 @@ void test_io(void) {
     TEST(gl_value_get_int(eval_str("(file-mode io-file)")) == (GL_FILE_READ | GL_FILE_WRITE),
          "open-read-write mode is read|write");
     eval_str("(close io-file)");
+
+    // Every documented mode string opens, with the suffixes in either order.
+    const char *valid_modes[] = {"r",   "rb",  "r+", "rb+", "r+b", "w",  "wb", "w+",
+                                 "wb+", "w+b", "a",  "ab+", "a+b", "a+", "ab", "+"};
+    for (size_t i = 0; i < sizeof(valid_modes) / sizeof(valid_modes[0]); ++i) {
+        snprintf(src, sizeof(src), "(set io-file (open \"%s\" \"%s\"))", path, valid_modes[i]);
+        gl_value_t *opened = eval_str(src);
+        char message[64];
+        snprintf(message, sizeof(message), "open accepts mode \"%s\"", valid_modes[i]);
+        TEST(opened != NULL && opened->type == GL_VAL_FILE, message);
+        if (opened != NULL) {
+            eval_str("(close io-file)");
+        }
+    }
+
+    // The lone "+" is shorthand for read/write without truncation.
+    snprintf(src, sizeof(src), "(set io-file (open \"%s\" \"+\"))", path);
+    TEST(eval_str(src) != NULL, "open accepts the + shorthand");
+    TEST(gl_value_get_int(eval_str("(file-mode io-file)")) == (GL_FILE_READ | GL_FILE_WRITE),
+         "the + shorthand maps to read|write");
+    TEST(gl_value_get_bool(eval_str("(readable? io-file)")) == 1, "+ file is readable");
+    TEST(gl_value_get_bool(eval_str("(writable? io-file)")) == 1, "+ file is writable");
+    eval_str("(close io-file)");
+
+    // A malformed mode is a syntax error that names the accepted grammar.
+    snprintf(src, sizeof(src), "(open \"%s\" \"rw\")", path);
+    char diag[1024];
+    gl_value_t *invalid = eval_str_capture_stderr(src, diag, sizeof(diag));
+    TEST(invalid == NULL, "open rejects mode rw");
+    TEST(strstr(diag, "expected \"r\", \"w\" or \"a\"") != NULL,
+         "the mode error lists the accepted base modes");
+    TEST(strstr(diag, "optionally followed by \"+\" and/or \"b\"") != NULL,
+         "the mode error describes the accepted suffixes");
+    TEST(strstr(diag, "lone \"+\"") != NULL, "the mode error mentions the + shorthand");
+
+    const char *invalid_modes[] = {"rw", "wr", "rr", "r++", "rbb", "r+b+", "b", "+b", ""};
+    for (size_t i = 0; i < sizeof(invalid_modes) / sizeof(invalid_modes[0]); ++i) {
+        snprintf(src, sizeof(src), "(open \"%s\" \"%s\")", path, invalid_modes[i]);
+        char message[64];
+        snprintf(message, sizeof(message), "open rejects mode \"%s\"", invalid_modes[i]);
+        TEST(eval_expr(src) == NULL, message);
+    }
 
     snprintf(src, sizeof(src), "(open \"%s\" 0)", path);
     TEST(eval_expr(src) == NULL, "open rejects zero integer mode");
@@ -2622,6 +3057,25 @@ void test_string_escapes(void) {
     TEST(gl_value_get_int(eval_str("(len \"a\\nb\")")) == 3, "newline escape");
     TEST(gl_value_get_int(eval_str("(len \"\\x41\\x42\")")) == 2, "hex escapes");
     TEST(strcmp(gl_value_get_string(eval_str("\"\\x41\\x42\"")), "AB") == 0, "hex escape value");
+
+    // An escaped quote is part of the string, not its terminator.
+    TEST(gl_value_get_int(eval_str("(len \"a\\\"b\")")) == 3, "escaped quote length");
+    TEST(strcmp(gl_value_get_string(eval_str("\"a\\\"b\"")), "a\"b") == 0, "escaped quote value");
+    TEST(eval_str("(println \"a\\\"b\")")->type == GL_VAL_NIL, "println handles an escaped quote");
+
+    // A NUL escape cannot be represented in a NUL-terminated string, so it is
+    // rejected instead of silently truncating the literal.
+    char diag[1024];
+    gl_value_t *nul = eval_str_capture_stderr("(len \"a\\0b\")", diag, sizeof(diag));
+    TEST(nul == NULL, "a \\0 escape in a string literal is a syntax error");
+    TEST(strstr(diag, "NUL") != NULL, "the rejected NUL escape error mentions the NUL byte");
+    nul = eval_str_capture_stderr("(len \"a\\x00b\")", diag, sizeof(diag));
+    TEST(nul == NULL, "a \\x00 escape in a string literal is a syntax error");
+    TEST(strstr(diag, "NUL") != NULL, "the rejected \\x00 error mentions the NUL byte");
+
+    // A backslash before "0" is an ordinary backslash character, not a NUL.
+    TEST(strcmp(gl_value_get_string(eval_str("\"\\\\0\"")), "\\0") == 0,
+         "an escaped backslash before 0 is not a NUL escape");
 }
 
 void test_gc_stress(void) {
@@ -2719,6 +3173,40 @@ void test_malformed_forms(void) {
     TEST(eval_str("(defun broken-fn)") == NULL, "defun without parameters is an error");
     TEST(eval_str("(defmacro broken-macro)") == NULL, "defmacro without parameters is an error");
     TEST(eval_str("(lambda)") == NULL, "lambda without parameters is an error");
+}
+
+// Builds a list form nested DEPTH levels deep around the atom 1.
+static char *__nested_form_src(size_t depth) {
+    char *src = malloc(depth * 2 + 2);
+    size_t at = 0;
+    for (size_t i = 0; i < depth; ++i) {
+        src[at++] = '(';
+    }
+    src[at++] = '1';
+    for (size_t i = 0; i < depth; ++i) {
+        src[at++] = ')';
+    }
+    src[at] = '\0';
+    return src;
+}
+
+void test_reader_nesting_limit(void) {
+    // The limit counts enclosing forms: exactly 1000 levels are accepted, and
+    // only deeper input is rejected, as docs/language.md documents.
+    char *src = __nested_form_src(1000);
+    gl_parser_t parser = gl_make_parser(src, "");
+    gl_ast_node_t *node = gl_parser_parse(&parser);
+    TEST(node != NULL, "a form nested exactly 1000 levels deep is accepted");
+    gl_ast_destroy(node);
+    gl_parser_destroy(&parser);
+    free(src);
+
+    src = __nested_form_src(1001);
+    parser = gl_make_parser(src, "");
+    node = gl_parser_parse(&parser);
+    TEST(node == NULL, "a form nested deeper than 1000 levels is rejected");
+    gl_parser_destroy(&parser);
+    free(src);
 }
 
 void test_param_lifetime(void) {
@@ -2840,9 +3328,11 @@ int main(void) {
     test_range();
     test_list_helpers();
     test_long_lists();
+    test_stdlib_linearity();
     test_alist();
     test_hash_helpers();
     test_sort();
+    test_total_value_order();
     test_let();
     test_let_star();
     test_cons();
@@ -2879,7 +3369,9 @@ int main(void) {
     test_gc_stress_roots();
     test_audit_fixes();
     test_robustness();
+    test_deep_closure_chain();
     test_malformed_forms();
+    test_reader_nesting_limit();
     test_param_lifetime();
     test_file_name_owned();
 

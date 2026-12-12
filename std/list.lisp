@@ -49,10 +49,17 @@ copies; array, vector and cons share their arguments."
 
 (defun member (item lst)
   "Returns the sublist starting at ITEM, or nil when ITEM is absent."
-  (let ((cur lst))
-    (while (and cur (not (= (car cur) item)))
-      (set cur (cdr cur)))
-    cur))
+  (let ((cur lst)
+        (found nil))
+    ;; The condition is walked directly: wrapping it in AND runs a macro
+    ;; expansion on every element.
+    (while cur
+      (if (= (car cur) item)
+          (progn
+            (set found cur)
+            (set cur nil))
+          (set cur (cdr cur))))
+    found))
 
 (defun take (lst count)
   "Returns the first COUNT elements of LST as a new list."
@@ -60,12 +67,15 @@ copies; array, vector and cons share their arguments."
   (let ((acc nil)
         (cur lst)
         (i 0))
-    ;; CUR is tested directly: nil is the only false value, and wrapping the
-    ;; test in a Lisp function would deep-copy the remaining list every step.
-    (while (and (< i count) cur)
-      (set acc (cons (car cur) acc))
-      (set cur (cdr cur))
-      (set i (+ i 1)))
+    ;; The loop tests one value at a time: AND expands to a fresh decision tree
+    ;; on every element, while CUR itself is the cheapest emptiness test.
+    (while (< i count)
+      (if cur
+          (progn
+            (set acc (cons (car cur) acc))
+            (set cur (cdr cur))
+            (set i (+ i 1)))
+          (set i count)))
     (reverse acc)))
 
 (defun drop (lst count)
@@ -73,9 +83,12 @@ copies; array, vector and cons share their arguments."
   (assert (int? count) "COUNT must be integer")
   (let ((cur lst)
         (i 0))
-    (while (and (< i count) cur)
-      (set cur (cdr cur))
-      (set i (+ i 1)))
+    (while (< i count)
+      (if cur
+          (progn
+            (set cur (cdr cur))
+            (set i (+ i 1)))
+          (set i count)))
     cur))
 
 (defun zip (a b)
@@ -96,10 +109,13 @@ copies; array, vector and cons share their arguments."
     (cond
       ((and (or (= (typeof a) nil-t) (= (typeof a) list-t))
             (or (= (typeof b) nil-t) (= (typeof b) list-t)))
-       (while (and a b)
-         (set acc (cons (list (car a) (car b)) acc))
-         (set a (cdr a))
-         (set b (cdr b)))
+       (while a
+         (if b
+             (progn
+               (set acc (cons (list (car a) (car b)) acc))
+               (set a (cdr a))
+               (set b (cdr b)))
+             (set a nil)))
        (if (or (and a (not (= (typeof a) list-t)))
                (and b (not (= (typeof b) list-t))))
            (assert nil "zip: arguments must be proper lists")))
@@ -108,10 +124,13 @@ copies; array, vector and cons share their arguments."
        ;; linear instead of calling nth on every successive list position.
        (let ((n (len b))
              (i 0))
-         (while (and (< i n) a)
-           (set acc (cons (list (car a) (nth b i)) acc))
-           (set a (cdr a))
-           (set i (+ i 1)))
+         (while (< i n)
+           (if a
+               (progn
+                 (set acc (cons (list (car a) (nth b i)) acc))
+                 (set a (cdr a))
+                 (set i (+ i 1)))
+               (set i n)))
          (if (and a (not (= (typeof a) list-t)))
              (assert nil "zip: arguments must be proper lists"))))
       ((= (typeof b) list-t)
@@ -119,10 +138,13 @@ copies; array, vector and cons share their arguments."
        ;; linear instead of calling nth on every successive list position.
        (let ((n (len a))
              (i 0))
-         (while (and (< i n) b)
-           (set acc (cons (list (nth a i) (car b)) acc))
-           (set b (cdr b))
-           (set i (+ i 1)))
+         (while (< i n)
+           (if b
+               (progn
+                 (set acc (cons (list (nth a i) (car b)) acc))
+                 (set b (cdr b))
+                 (set i (+ i 1)))
+               (set i n)))
          (if (and b (not (= (typeof b) list-t)))
              (assert nil "zip: arguments must be proper lists"))))
       (else
@@ -137,31 +159,20 @@ copies; array, vector and cons share their arguments."
 (defun flatten (x)
   "Returns a flat list of the atoms in X, descending into nested lists."
   (let ((acc nil)
-        (pending (list x)))
+        (pending (cons x nil)))
     ;; nil is the empty list here, so (flatten nil) is nil, not (nil).
     (while pending
       (let ((cur (car pending)))
         (set pending (cdr pending))
-        ;; A type test compares typeids: list?, instanceof? and nil? are Lisp
-        ;; functions, and every Lisp call deep-copies its argument, which is
-        ;; quadratic over the successive suffixes.
-        (cond
-          ((= (typeof cur) list-t)
-           ;; Push the elements in order without copying CUR: append would
-           ;; deep-copy it as an argument.
-           (let ((rev nil))
-             (while (= (typeof cur) list-t)
-               (set rev (cons (car cur) rev))
-               (set cur (cdr cur)))
-             ;; An improper tail is an atom, not a terminator: queue it after
-             ;; the elements so it is flattened like any other value.
-             (if cur
-                 (set pending (cons cur pending)))
-             (while rev
-               (set pending (cons (car rev) pending))
-               (set rev (cdr rev)))))
-          ((nil? cur) nil)
-          (else (set acc (cons cur acc))))))
+        ;; Walk down the cars, queueing each cdr as a frame to visit later.
+        ;; Every cons cell is entered exactly once, so the walk is linear in
+        ;; the number of cells rather than quadratic in the nesting depth.
+        (while (= (typeof cur) list-t)
+          (set pending (cons (cdr cur) pending))
+          (set cur (car cur)))
+        ;; nil contributes no atom; an improper tail is an atom like any other.
+        (if cur
+            (set acc (cons cur acc)))))
     (reverse acc)))
 
 (defun assoc (key alist)
@@ -169,11 +180,15 @@ copies; array, vector and cons share their arguments."
   (let ((cur alist)
         (found nil))
     ;; Entries that are not cons cells (nil, atoms) are skipped, as in Emacs.
-    (while (and cur (nil? found))
-      (let ((e (car cur)))
-        (if (and (= (typeof e) list-t) (= (car e) key))
-            (set found e)))
-      (set cur (cdr cur)))
+    (while cur
+      (if found
+          (set cur nil)
+          (progn
+            (let ((e (car cur)))
+              (if (= (typeof e) list-t)
+                  (if (= (car e) key)
+                      (set found e))))
+            (set cur (cdr cur)))))
     found))
 
 (defun alist-get (key alist &optional default)
@@ -190,7 +205,10 @@ copies; array, vector and cons share their arguments."
     (while cur
       ;; Non-pair entries are kept unchanged instead of crashing on car.
       (let ((e (car cur)))
-        (if (not (and (= (typeof e) list-t) (= (car e) key)))
+        (if (= (typeof e) list-t)
+            (if (= (car e) key)
+                nil
+                (set acc (cons e acc)))
             (set acc (cons e acc))))
       (set cur (cdr cur)))
     (reverse acc)))
