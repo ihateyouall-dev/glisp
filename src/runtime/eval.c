@@ -932,7 +932,7 @@ gl_value_t *gl_call_function(gl_location_t loc, gl_value_t *func_val, gl_functio
             return NULL;
         }
         gl_init_call_stack();
-        gl_call_stack_push_call(func_val, NULL);
+        gl_call_stack_push_call_at(func_val, loc);
         gl_value_t *res = __gl_eval_function(function, argv);
         if (!res) {
             gl_call_stack_print_stacktrace();

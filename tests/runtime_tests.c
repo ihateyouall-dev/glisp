@@ -3642,6 +3642,117 @@ void test_malformed_forms(void) {
     TEST(eval_str("(lambda)") == NULL, "lambda without parameters is an error");
 }
 
+// Diagnostics are rendered to stderr, so the tests below capture it and assert
+// on the text the user would actually see.
+void test_error_messages(void) {
+    char diag[8192];
+
+    // A type error keeps its long-standing prefix and names a small scalar.
+    gl_value_t *res = eval_str_capture_stderr("(car 1)", diag, sizeof(diag));
+    TEST(res == NULL, "car rejects an int");
+    TEST(strstr(diag, "Argument type mismatch. Expected list, got int (1)") != NULL,
+         "a type error names the offending int");
+
+    res = eval_str_capture_stderr("(car 1.5)", diag, sizeof(diag));
+    TEST(res == NULL, "car rejects a float");
+    TEST(strstr(diag, "Expected list, got float (1.5)") != NULL,
+         "a type error names the offending float");
+
+    res = eval_str_capture_stderr("(car (quote abc))", diag, sizeof(diag));
+    TEST(res == NULL, "car rejects a symbol");
+    TEST(strstr(diag, "Expected list, got symbol (abc)") != NULL,
+         "a type error names the offending symbol");
+
+    res = eval_str_capture_stderr("(car \"abc\")", diag, sizeof(diag));
+    TEST(res == NULL, "car rejects a string");
+    TEST(strstr(diag, "Expected list, got string (\"abc\")") != NULL,
+         "a type error names the offending string");
+
+    res = eval_str_capture_stderr("(car nil)", diag, sizeof(diag));
+    TEST(res == NULL, "car rejects nil");
+    TEST(strstr(diag, "Expected list, got nil") != NULL, "a type error names nil by name");
+
+    // Collections are never printed: only the type is safe to report.
+    res = eval_str_capture_stderr("(car (vector 1 2))", diag, sizeof(diag));
+    TEST(res == NULL, "car rejects a vector");
+    TEST(strstr(diag, "Expected list, got vector") != NULL,
+         "a type error names a collection type without printing it");
+
+    // A long string is not safe to print either: the message stays short.
+    res = eval_str_capture_stderr(
+        "(set error-long-str \"0123456789012345678901234567890123456789\")\n"
+        "(car error-long-str)",
+        diag, sizeof(diag));
+    TEST(res == NULL, "car rejects a long string");
+    TEST(strstr(diag, "Expected list, got string") != NULL,
+         "a type error still names a long string's type");
+    TEST(strstr(diag, "0123456789") == NULL, "a long string's value is not printed");
+
+    // A builtin error inside a user function reports the Lisp call site.
+    eval_str_capture_stderr("(defun trace-car-fn (x) (car x))\n(trace-car-fn 1)", diag,
+                            sizeof(diag));
+    TEST(strstr(diag, "at - ") != NULL, "a builtin error inside a user function shows a trace");
+    TEST(strstr(diag, "(trace-car-fn)") != NULL, "the trace names the user function");
+
+    // ... including when the function was reached through apply, which used to
+    // push a frame without any call site and print no trace at all.
+    eval_str_capture_stderr(
+        "(defun trace-apply-fn (x) (car x))\n(apply (function trace-apply-fn) (list 1))", diag,
+        sizeof(diag));
+    TEST(strstr(diag, "at - ") != NULL,
+         "a builtin error inside a function called through apply shows a trace");
+    TEST(strstr(diag, "(trace-apply-fn)") != NULL,
+         "the trace names the function called through apply");
+
+    // Malformed special forms name what is missing at the offending token.
+    res = eval_str_capture_stderr("(for)", diag, sizeof(diag));
+    TEST(res == NULL, "for without a binding list is an error");
+    TEST(strstr(diag, "for requires a binding list and a body") != NULL,
+         "for without operands names its missing pieces");
+
+    res = eval_str_capture_stderr("(for x)", diag, sizeof(diag));
+    TEST(res == NULL, "for rejects a bare variable");
+    TEST(strstr(diag, ":1:6:") != NULL, "for points at the malformed binding");
+    TEST(strstr(diag, "for binding must be a list of a variable name and a collection") != NULL,
+         "for explains the expected binding shape");
+
+    res = eval_str_capture_stderr("(for (x))", diag, sizeof(diag));
+    TEST(res == NULL, "for rejects a binding without a collection");
+    TEST(strstr(diag, "for binding requires a collection: (variable collection)") != NULL,
+         "for names the missing collection");
+
+    res = eval_str_capture_stderr("(for (x 1 2))", diag, sizeof(diag));
+    TEST(res == NULL, "for rejects extra binding elements");
+    TEST(strstr(diag, ":1:11:") != NULL, "for points at the first extra binding token");
+    TEST(strstr(diag, "for binding takes exactly a variable name and a collection") != NULL,
+         "for explains the extra binding element");
+
+    res = eval_str_capture_stderr("(set error-no-value)", diag, sizeof(diag));
+    TEST(res == NULL, "set without a value is an error");
+    TEST(strstr(diag, "set requires a value") != NULL, "set names only the missing value");
+    TEST(strstr(diag, "variable name and a value") == NULL,
+         "set does not claim the variable name is missing");
+
+    res = eval_str_capture_stderr("(let)", diag, sizeof(diag));
+    TEST(res == NULL, "let without bindings is an error");
+    TEST(strstr(diag, "let requires a bindings list") != NULL,
+         "let names only the missing bindings list");
+
+    res = eval_str_capture_stderr("(pragma)", diag, sizeof(diag));
+    TEST(res == NULL, "pragma without a directive is an error");
+    TEST(strstr(diag, "Syntax error: pragma requires a directive name") != NULL,
+         "pragma reports its missing directive as a syntax error");
+    TEST(strstr(diag, "Arity error") == NULL, "pragma no longer reports a bare arity error");
+
+    res = eval_str_capture_stderr("(quote 1 2)", diag, sizeof(diag));
+    TEST(res == NULL, "quote rejects extra arguments");
+    TEST(strstr(diag, ":1:10:") != NULL, "quote points at the first extra operand");
+
+    res = eval_str_capture_stderr("(function + 1)", diag, sizeof(diag));
+    TEST(res == NULL, "function rejects extra arguments");
+    TEST(strstr(diag, ":1:13:") != NULL, "function points at the first extra operand");
+}
+
 // Builds a list form nested DEPTH levels deep around the atom 1.
 static char *__nested_form_src(size_t depth) {
     char *src = malloc(depth * 2 + 2);
@@ -3861,6 +3972,7 @@ int main(void) {
     test_robustness();
     test_deep_closure_chain();
     test_malformed_forms();
+    test_error_messages();
     test_reader_nesting_limit();
     test_param_lifetime();
     test_file_name_owned();

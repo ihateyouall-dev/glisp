@@ -31,6 +31,13 @@ gl_value_t *gl_current_env(void);
 /** Pushes a frame with a fresh child environment of the function's closure. */
 void gl_call_stack_push_call(gl_value_t *callee, gl_ast_node_t *function_node);
 
+/**
+ * Pushes a function call frame whose call site is a location rather than an
+ * AST node. Used by apply and the higher-order builtins, so an error raised
+ * inside the callee still reports where the call came from.
+ */
+void gl_call_stack_push_call_at(gl_value_t *callee, gl_location_t location);
+
 /** Pops the top function-call frame. */
 void gl_call_stack_pop_call(void);
 
