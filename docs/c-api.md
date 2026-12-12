@@ -140,8 +140,9 @@ typedef struct gl_value_t {
   shape: shared and cyclic references stay shared and cyclic within the copy.
   Environment values retain identity; file copies share their underlying handle.
 - `gl_value_compare(a, b)` returns `0` when equal and a positive/negative value
-  otherwise; it implements the language's `=` semantics, including mixed
-  int/float comparison.
+  otherwise; it defines a deterministic total order across value kinds (NaN
+  sorts after other numbers), including exact mixed int/float comparison. The
+  `=` and ordered-comparison builtins keep IEEE NaN semantics on top of it.
 - `gl_value_fprint` / `gl_value_print` / `gl_value_to_string` render a value.
 - `gl_value_get_bool` returns true for every value except nil.
 

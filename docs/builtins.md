@@ -264,6 +264,13 @@ symbols and strings by content, and lists/arrays/vectors element-wise.
 Functions compare by name (or identity for anonymous functions). A single
 argument is always equal to itself.
 
+The ordered comparisons form a total order over every value kind, so `<` and
+the mirrored `>` agree and sorting is deterministic. Lists compare
+lexicographically, which makes a proper prefix sort before the longer list,
+just like arrays and vectors. NaN is the exception: it is unordered, so every
+ordered comparison with a NaN is false. `sort` gives it a deterministic place
+instead, after every other number.
+
 ### Pairs and lists
 
 | Signature | Description |

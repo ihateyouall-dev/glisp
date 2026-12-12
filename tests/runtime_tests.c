@@ -1896,6 +1896,124 @@ void test_sort(void) {
          "sort leaves the source collection unchanged");
 }
 
+// The type ranks define a total order across value kinds; every ordered
+// comparison must agree with its mirror, and exactly one of <, > or = holds.
+static int __test_total_order_pair(const char *lhs, const char *rhs) {
+    char source[1024];
+    int written = snprintf(source, sizeof(source),
+                           "(let ((a %s) (b %s)) "
+                           "(and (= (< a b) (> b a)) "
+                           "(= (> a b) (< b a)) "
+                           "(= (<= a b) (>= b a)) "
+                           "(= (>= a b) (<= b a)) "
+                           "(= (<= a b) (or (< a b) (= a b))) "
+                           "(= (>= a b) (or (> a b) (= a b))) "
+                           "(= (+ (if (< a b) 1 0) (if (> a b) 1 0) (if (= a b) 1 0)) 1)))",
+                           lhs, rhs);
+    if (written < 0 || (size_t)written >= sizeof(source)) {
+        return 0;
+    }
+    gl_value_t *res = eval_str(source);
+    return res != NULL && gl_value_get_bool(res) == 1;
+}
+
+// IEEE leaves NaN unordered: no ordered comparison with it may be true, while
+// gl_value_compare still gives sorting a deterministic place for it.
+static int __test_nan_unordered(const char *lhs, const char *rhs) {
+    char source[512];
+    int written = snprintf(source, sizeof(source),
+                           "(let ((a %s) (b %s)) "
+                           "(and (not (< a b)) (not (< b a)) "
+                           "(not (> a b)) (not (> b a)) "
+                           "(not (<= a b)) (not (<= b a)) "
+                           "(not (>= a b)) (not (>= b a)) "
+                           "(not (= a b)) (not (= b a))))",
+                           lhs, rhs);
+    if (written < 0 || (size_t)written >= sizeof(source)) {
+        return 0;
+    }
+    gl_value_t *res = eval_str(source);
+    return res != NULL && gl_value_get_bool(res) == 1;
+}
+
+void test_total_value_order(void) {
+    const char *numbers[] = {"1", "1.5", "(pow 10 40)"};
+    const char *kinds[] = {"nil", "\"text\"", "'sym",   "(list 1)",
+                           "[1]", "{1}",      "(hash)", "(lambda (x) x)"};
+
+    for (size_t i = 0; i < sizeof(numbers) / sizeof(numbers[0]); ++i) {
+        for (size_t j = 0; j < sizeof(kinds) / sizeof(kinds[0]); ++j) {
+            char label[160];
+            snprintf(label, sizeof(label), "%s orders consistently with %s", numbers[i], kinds[j]);
+            TEST(__test_total_order_pair(numbers[i], kinds[j]), label);
+        }
+    }
+
+    // A shorter proper prefix sorts first, exactly like arrays and vectors; a
+    // longer list must not also sort before its prefix.
+    TEST(gl_value_get_bool(eval_str("(< (list 1) (list 1 2))")) == 1, "a list prefix sorts first");
+    TEST(gl_value_get_bool(eval_str("(< (list 1 2) (list 1))")) == 0,
+         "a longer list does not sort before its prefix");
+    TEST(gl_value_get_bool(eval_str("(> (list 1 2) (list 1))")) == 1,
+         "a longer list sorts after its prefix");
+    TEST(gl_value_get_bool(eval_str("(<= (list 1) (list 1 2))")) == 1,
+         "a list prefix is less than or equal to the longer list");
+    TEST(gl_value_get_bool(eval_str("(= (list 1) (list 1 2))")) == 0,
+         "a list prefix is not equal to the longer list");
+    TEST(gl_value_get_bool(eval_str("(< (list 1 (list 2)) (list 1 (list 2) 3))")) == 1,
+         "a nested list prefix sorts first");
+    TEST(gl_value_get_bool(eval_str("(< (list 1 (list 2) 3) (list 1 (list 2)))")) == 0,
+         "a nested longer list does not sort before its prefix");
+    TEST(gl_value_get_bool(eval_str("(< [1] [1 2])")) == 1, "an array prefix sorts first");
+    TEST(gl_value_get_bool(eval_str("(< [1 2] [1])")) == 0,
+         "a longer array does not sort before its prefix");
+    TEST(gl_value_get_bool(eval_str("(< {1} {1 2})")) == 1, "a vector prefix sorts first");
+    TEST(gl_value_get_bool(eval_str("(< {1 2} {1})")) == 0,
+         "a longer vector does not sort before its prefix");
+
+    // NaN is unordered by every comparison but still has a deterministic place
+    // in the sort order: after every other number.
+    const char *nan = "(/ 0.0 0.0)";
+    const char *nan_others[] = {"1",        "1.5", "(pow 10 40)", "nil",    "\"text\"",      "'sym",
+                                "(list 1)", "[1]", "{1}",         "(hash)", "(lambda (x) x)"};
+    for (size_t i = 0; i < sizeof(nan_others) / sizeof(nan_others[0]); ++i) {
+        char label[160];
+        snprintf(label, sizeof(label), "NaN is unordered with %s", nan_others[i]);
+        TEST(__test_nan_unordered(nan, nan_others[i]), label);
+    }
+    TEST(__test_nan_unordered(nan, nan), "NaN is unordered with itself");
+    TEST(gl_value_compare(eval_str("(sort (vector (/ 0.0 0.0) 2 \"a\" 1))"),
+                          eval_str("(sort (vector 1 \"a\" 2 (/ 0.0 0.0)))")) == 0,
+         "sorting with NaN does not depend on the input order");
+    TEST(gl_value_compare(eval_str("(sort (list (/ 0.0 0.0) 2 1 nil 'sym))"),
+                          eval_str("(sort (list 'sym nil 1 2 (/ 0.0 0.0)))")) == 0,
+         "sorting a list with NaN does not depend on the input order");
+    TEST(
+        strcmp(gl_value_get_string(eval_str("(to-string (get (sort (vector 2 (/ 0.0 0.0) 1)) 2))")),
+               "nan") == 0,
+        "NaN sorts after finite numbers");
+
+    // Mixed-type sorts have one fixed order, so swapping the input order cannot
+    // change the relative order of the values.
+    TEST(gl_value_get_bool(eval_str("(= (sort (vector \"a\" 1)) (sort (vector 1 \"a\")))")) == 1,
+         "a mixed-type vector sorts deterministically");
+    TEST(gl_value_get_bool(eval_str(
+             "(= (sort (list \"a\" 1 nil 'sym [2])) (sort (list [2] 'sym nil 1 \"a\")))")) == 1,
+         "a mixed-type list sorts deterministically");
+
+    // A boolean key partitions the collection without reordering either group.
+    TEST(gl_value_get_bool(eval_str("(= (sort-by even? '(1 2 3 4 5 6)) (list 1 3 5 2 4 6))")) == 1,
+         "sort-by groups a boolean key stably");
+    TEST(gl_value_get_bool(eval_str("(= (sort-by even? '(6 5 4 3 2 1)) (list 5 3 1 6 4 2))")) == 1,
+         "sort-by keeps a reversed boolean partition stable");
+    TEST(gl_value_get_bool(
+             eval_str("(= (filter even? (sort-by even? '(1 2 3 4 5 6))) (list 2 4 6))")) == 1,
+         "sort-by keeps evens in their original order");
+    TEST(gl_value_get_bool(
+             eval_str("(= (filter even? (sort-by even? '(6 5 4 3 2 1))) (list 6 4 2))")) == 1,
+         "sort-by keeps reversed evens in their original order");
+}
+
 void test_let(void) {
     TEST(gl_value_get_int(eval_str("(let ((x 10) (y 20)) (+ x y))")) == 30, "Basic let");
 
@@ -3163,6 +3281,7 @@ int main(void) {
     test_alist();
     test_hash_helpers();
     test_sort();
+    test_total_value_order();
     test_let();
     test_let_star();
     test_cons();
