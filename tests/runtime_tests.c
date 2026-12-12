@@ -500,6 +500,18 @@ void test_second_audit_fixes(void) {
     TEST(gl_value_get_int(eval_str("(cdr (cdr atl-x))")) == 2,
          "add-to-list keeps the improper tail");
 
+    // An improper tail is still an element, so the duplicate scan must see it.
+    eval_str("(defvar atl-dup (cons 1 2))");
+    TEST(gl_value_compare(eval_str("(add-to-list atl-dup 2 t)"), eval_str("(cons 1 2)")) == 0,
+         "add-to-list appends only when the improper tail is not a duplicate");
+    TEST(gl_value_get_int(eval_str("(car atl-dup)")) == 1,
+         "add-to-list keeps the head when the improper tail duplicates");
+    TEST(gl_value_get_int(eval_str("(cdr atl-dup)")) == 2,
+         "add-to-list keeps the improper tail when it duplicates");
+    eval_str("(defvar atl-dup-head (cons 1 2))");
+    TEST(gl_value_compare(eval_str("(add-to-list atl-dup-head 2)"), eval_str("(cons 1 2)")) == 0,
+         "add-to-list prepends only when the improper tail is not a duplicate");
+
     // Reader and math edge cases.
     TEST(strcmp(gl_value_get_string(eval_str("\"a\\\"b\"")), "a\"b") == 0,
          "an escaped quote does not end a string");

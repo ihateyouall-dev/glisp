@@ -1405,6 +1405,21 @@ GL_SPECIAL_FORM(for) {
     return gl_value_make_nil();
 }
 
+// Checks every element of a stored value, including an improper tail. The tail
+// is reachable as the final element, so the duplicate scan must not stop short
+// of it.
+static int __gl_list_contains(gl_value_t *list, gl_value_t *elem) {
+    gl_value_t *p = list;
+    while (p != NULL && p->type == GL_VAL_CONS) {
+        gl_value_cons_t *cons = p->val;
+        if (gl_value_compare(cons->car, elem) == 0) {
+            return 1;
+        }
+        p = cons->cdr;
+    }
+    return p != NULL && p->type != GL_VAL_NIL && gl_value_compare(p, elem) == 0;
+}
+
 // Mutates the nearest binding of a list variable, avoiding duplicates.
 GL_SPECIAL_FORM(add_to_list) {
     if (!args || args->type != GL_AST_CONS) {
@@ -1505,15 +1520,10 @@ GL_SPECIAL_FORM(add_to_list) {
     }
 
     // Check if element is already present in the list
-    gl_value_t *p = cur_val;
-    while (p && p->type == GL_VAL_CONS) {
-        gl_value_cons_t *cons = p->val;
-        if (gl_value_compare(cons->car, elem) == 0) {
-            gl_value_t *res = cur_val ? cur_val : gl_value_make_nil();
-            gl_gc_roots_release(root_mark);
-            return res;
-        }
-        p = cons->cdr;
+    if (__gl_list_contains(cur_val, elem)) {
+        gl_value_t *res = cur_val ? cur_val : gl_value_make_nil();
+        gl_gc_roots_release(root_mark);
+        return res;
     }
 
     gl_value_t *new_list = NULL;
