@@ -5,6 +5,7 @@
 
 #include "ast.h"
 
+#include "utils/alloc.h"
 #include "utils/ansi.h"
 #include "utils/location.h"
 
@@ -57,12 +58,9 @@ gl_ast_node_t *gl_ast_cons_nth_cdr(gl_ast_node_t *cons, size_t n) {
 }
 
 size_t gl_ast_cons_length(gl_ast_node_t *cons) {
-    if (cons->type != GL_AST_CONS) {
-        return 0;
-    }
     size_t res = 0;
 
-    while (cons->type != GL_AST_NIL) {
+    while (cons != NULL && cons->type == GL_AST_CONS) {
         ++res;
         cons = cons->value.cons.cdr;
     }
@@ -104,7 +102,7 @@ gl_ast_node_t *gl_ast_make_unquote_splicing(gl_ast_node_t *node) {
 }
 
 gl_ast_node_t *gl_ast_make_int(int64_t num, gl_location_t location) {
-    gl_ast_node_t *res = malloc(sizeof(gl_ast_node_t));
+    gl_ast_node_t *res = gl_xmalloc(sizeof(gl_ast_node_t));
     assert(res);
     res->type = GL_AST_INT;
     res->value.integral = num;
@@ -113,16 +111,16 @@ gl_ast_node_t *gl_ast_make_int(int64_t num, gl_location_t location) {
 }
 
 gl_ast_node_t *gl_ast_make_bignum(const char *digits, gl_location_t location) {
-    gl_ast_node_t *res = malloc(sizeof(gl_ast_node_t));
+    gl_ast_node_t *res = gl_xmalloc(sizeof(gl_ast_node_t));
     assert(res);
     res->type = GL_AST_BIGNUM;
-    res->value.bigint = strdup(digits);
+    res->value.bigint = gl_xstrdup(digits);
     res->location = location;
     return res;
 }
 
 gl_ast_node_t *gl_ast_make_float(long double num, gl_location_t location) {
-    gl_ast_node_t *res = malloc(sizeof(gl_ast_node_t));
+    gl_ast_node_t *res = gl_xmalloc(sizeof(gl_ast_node_t));
     assert(res);
     res->type = GL_AST_FLOAT;
     res->value.floating = num;
@@ -131,16 +129,16 @@ gl_ast_node_t *gl_ast_make_float(long double num, gl_location_t location) {
 }
 
 gl_ast_node_t *gl_ast_make_symbol(const char *sym, gl_location_t location) {
-    gl_ast_node_t *res = malloc(sizeof(gl_ast_node_t));
+    gl_ast_node_t *res = gl_xmalloc(sizeof(gl_ast_node_t));
     assert(res);
     res->type = GL_AST_SYMBOL;
-    res->value.symbol = strdup(sym);
+    res->value.symbol = gl_xstrdup(sym);
     res->location = location;
     return res;
 }
 
 gl_ast_node_t *gl_ast_make_cons(gl_ast_node_t *car, gl_ast_node_t *cdr, gl_location_t location) {
-    gl_ast_node_t *res = malloc(sizeof(gl_ast_node_t));
+    gl_ast_node_t *res = gl_xmalloc(sizeof(gl_ast_node_t));
     assert(res);
     res->type = GL_AST_CONS;
     res->value.cons.car = car;
@@ -150,16 +148,19 @@ gl_ast_node_t *gl_ast_make_cons(gl_ast_node_t *car, gl_ast_node_t *cdr, gl_locat
 }
 
 gl_ast_node_t *gl_ast_make_string(char *str, gl_location_t location) {
-    gl_ast_node_t *res = malloc(sizeof(gl_ast_node_t));
+    gl_ast_node_t *res = gl_xmalloc(sizeof(gl_ast_node_t));
     assert(res);
     res->type = GL_AST_STRING;
     res->value.string = gl_process_ansi_str(str);
+    if (res->value.string == NULL) {
+        gl_alloc_fail();
+    }
     res->location = location;
     return res;
 }
 
 gl_ast_node_t *gl_ast_make_nil(gl_location_t location) {
-    gl_ast_node_t *res = malloc(sizeof(gl_ast_node_t));
+    gl_ast_node_t *res = gl_xmalloc(sizeof(gl_ast_node_t));
     assert(res);
     res->type = GL_AST_NIL;
     res->location = location;
@@ -167,7 +168,7 @@ gl_ast_node_t *gl_ast_make_nil(gl_location_t location) {
 }
 
 gl_ast_node_t *gl_ast_make_array(gl_ast_array_t array, gl_location_t location) {
-    gl_ast_node_t *res = malloc(sizeof(gl_ast_node_t));
+    gl_ast_node_t *res = gl_xmalloc(sizeof(gl_ast_node_t));
     assert(res);
     res->type = GL_AST_ARRAY;
     res->value.array = array;
@@ -176,7 +177,7 @@ gl_ast_node_t *gl_ast_make_array(gl_ast_array_t array, gl_location_t location) {
 }
 
 gl_ast_node_t *gl_ast_make_vector(gl_ast_vector_t vector, gl_location_t location) {
-    gl_ast_node_t *res = malloc(sizeof(gl_ast_node_t));
+    gl_ast_node_t *res = gl_xmalloc(sizeof(gl_ast_node_t));
     assert(res);
     res->type = GL_AST_VECTOR;
     res->value.vector = vector;
@@ -192,7 +193,7 @@ gl_ast_node_t *gl_ast_copy(gl_ast_node_t *node) {
     if (node->type == GL_AST_CONS) {
         // Copy the spine iteratively; the car may still recurse into nested
         // structures, but flat lists of any length are safe.
-        gl_ast_node_t *res = malloc(sizeof(gl_ast_node_t));
+        gl_ast_node_t *res = gl_xmalloc(sizeof(gl_ast_node_t));
         assert(res);
 
         gl_ast_node_t *dst = res;
@@ -204,7 +205,7 @@ gl_ast_node_t *gl_ast_copy(gl_ast_node_t *node) {
 
             gl_ast_node_t *next = cur->value.cons.cdr;
             if (next != NULL && next->type == GL_AST_CONS) {
-                gl_ast_node_t *cell = malloc(sizeof(gl_ast_node_t));
+                gl_ast_node_t *cell = gl_xmalloc(sizeof(gl_ast_node_t));
                 assert(cell);
                 dst->value.cons.cdr = cell;
                 dst = cell;
@@ -217,7 +218,7 @@ gl_ast_node_t *gl_ast_copy(gl_ast_node_t *node) {
         return res;
     }
 
-    gl_ast_node_t *res = malloc(sizeof(gl_ast_node_t));
+    gl_ast_node_t *res = gl_xmalloc(sizeof(gl_ast_node_t));
     assert(res);
 
     res->type = node->type;
@@ -229,13 +230,13 @@ gl_ast_node_t *gl_ast_copy(gl_ast_node_t *node) {
         res->value = node->value;
         break;
     case GL_AST_BIGNUM:
-        res->value.bigint = strdup(node->value.bigint);
+        res->value.bigint = gl_xstrdup(node->value.bigint);
         break;
     case GL_AST_SYMBOL:
-        res->value.symbol = strdup(node->value.symbol);
+        res->value.symbol = gl_xstrdup(node->value.symbol);
         break;
     case GL_AST_STRING:
-        res->value.string = strdup(node->value.string);
+        res->value.string = gl_xstrdup(node->value.string);
         break;
     case GL_AST_ARRAY: {
         gl_ast_array_init(&res->value.array, node->value.array.size, gl_ast_node_destroy_helper);

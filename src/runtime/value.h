@@ -65,7 +65,7 @@ HASHMAP_DECLARE(gl_value_t *, gl_value_hashmap)
 /** Frees a value and its payload. Intended for the collector and shutdown. */
 void gl_value_destroy(gl_value_t **val);
 
-/** Deep-copies a value (lists are copied recursively). The copy is registered. */
+/** Deep-copies containers, preserving cycles and sharing; environments keep identity. */
 gl_value_t *gl_value_copy(gl_value_t *val);
 
 gl_value_t *gl_value_make_int(int64_t num);

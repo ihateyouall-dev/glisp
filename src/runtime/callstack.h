@@ -11,9 +11,10 @@
 
 /** One active call or lexical scope. */
 typedef struct {
-    char *func_name;          /**< Display name for stack traces. */
-    gl_ast_node_t *call_node; /**< Call site (borrowed). */
-    gl_value_t *env;          /**< GL_VAL_ENV frame for this call. */
+    char *func_name;        /**< Display name for stack traces. */
+    int has_call_site;      /**< Whether this frame has a printable call site. */
+    gl_location_t location; /**< Snapshot for stack traces. */
+    gl_value_t *env;        /**< GL_VAL_ENV frame for this call. */
 } gl_call_frame_t;
 
 VECTOR_DECLARE(gl_call_frame_t, __gl_call_stack)

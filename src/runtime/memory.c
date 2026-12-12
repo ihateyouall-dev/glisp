@@ -9,6 +9,7 @@
 #include "env.h"
 #include "value.h"
 
+#include <limits.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -22,12 +23,14 @@ int gl_gc_enabled = 1;
 // threshold is raised to twice the live set so that a large but stable heap
 // does not trigger a collection at every safe point (which would be O(n^2)).
 static size_t gl_gc_threshold = GL_GC_THRESHOLD;
+static int gl_gc_epoch = 0;
 
 void gl_init_memory_heap(void) {
     gl_memory_heap = malloc(sizeof(gl_memory_heap_t));
     gl_memory_heap->allocated = 0;
     gl_memory_heap->head = NULL;
     gl_gc_threshold = GL_GC_THRESHOLD;
+    gl_gc_epoch = 0;
 }
 
 static gl_value_vector_t gl_temp_roots;
@@ -81,17 +84,17 @@ typedef struct {
     gl_value_t **items;
     size_t size;
     size_t capacity;
+    int failed;
 } gl_mark_stack_t;
 
 static void __gl_trace_value(gl_mark_stack_t *stack, gl_value_t *val);
 static void __gl_trace_env_raw(gl_mark_stack_t *stack, gl_env_t *raw);
-static void __gl_trace_environment(gl_mark_stack_t *stack, gl_value_t *env);
 static void __gl_trace_hashmap(gl_mark_stack_t *stack, gl_value_hashmap_t *map);
 
 // Queues VAL for the drain loop and marks it now, so a value reachable by two
 // paths is queued once. Returns zero when the queue cannot grow.
 static int __gl_mark_push(gl_mark_stack_t *stack, gl_value_t *val) {
-    if (val == NULL || val == gl_nil || val == gl_t || val->gc_marked) {
+    if (val == NULL || val == gl_nil || val == gl_t || val->gc_marked == gl_gc_epoch) {
         return 1;
     }
 
@@ -105,7 +108,7 @@ static int __gl_mark_push(gl_mark_stack_t *stack, gl_value_t *val) {
         stack->capacity = capacity;
     }
 
-    val->gc_marked = 1;
+    val->gc_marked = gl_gc_epoch;
     stack->items[stack->size++] = val;
     return 1;
 }
@@ -113,6 +116,9 @@ static int __gl_mark_push(gl_mark_stack_t *stack, gl_value_t *val) {
 // Walks one armed value's payload, queueing its children.
 static void __gl_trace_children(gl_mark_stack_t *stack, gl_value_t *val) {
     switch (val->type) {
+    case GL_VAL_ENV:
+        __gl_trace_env_raw(stack, val->val);
+        break;
     case GL_VAL_CONS: {
         gl_value_cons_t *cons = val->val;
         if (cons) {
@@ -156,27 +162,21 @@ static void __gl_trace_children(gl_mark_stack_t *stack, gl_value_t *val) {
     }
 }
 
-// Marks VAL and queues its payload. Environments are traced on the spot: a
-// parent chain follows lexical nesting, which the evaluator already bounds.
+// Environments use the same worklist: bindings may point to other environments
+// even when their parent chains are short.
 static void __gl_trace_value(gl_mark_stack_t *stack, gl_value_t *val) {
-    if (val == NULL || val == gl_nil || val == gl_t || val->gc_marked) {
+    if (val == NULL || val == gl_nil || val == gl_t || val->gc_marked == gl_gc_epoch) {
         return;
     }
 
-    if (val->type == GL_VAL_ENV) {
-        __gl_trace_environment(stack, val);
-        return;
-    }
-
-    if (!__gl_mark_push(stack, val)) {
-        // Out of memory: fall back to walking the payload right away.
-        __gl_trace_children(stack, val);
+    if (!stack->failed && !__gl_mark_push(stack, val)) {
+        stack->failed = 1;
     }
 }
 
 // Processes queued values until the queue is empty.
 static void __gl_mark_drain(gl_mark_stack_t *stack) {
-    while (stack->size > 0) {
+    while (stack->size > 0 && !stack->failed) {
         gl_value_t *val = stack->items[--stack->size];
         __gl_trace_children(stack, val);
     }
@@ -237,43 +237,40 @@ static void __gl_trace_env_raw(gl_mark_stack_t *stack, gl_env_t *raw) {
         __gl_trace_value(stack, raw->param_owner);
 
         gl_value_t *parent = raw->parent;
-        if (parent == NULL || parent->gc_marked) {
+        if (parent == NULL || parent->gc_marked == gl_gc_epoch) {
             break;
         }
-        parent->gc_marked = 1;
+        parent->gc_marked = gl_gc_epoch;
         raw = parent->val;
     }
 }
 
-static void __gl_trace_environment(gl_mark_stack_t *stack, gl_value_t *env) {
-    if (env == NULL || env->gc_marked) {
-        return;
-    }
-    env->gc_marked = 1;
-    __gl_trace_env_raw(stack, env->val);
-}
-
-// Mark-and-sweep: clear marks, trace roots, then free unmarked nodes.
+// Mark-and-sweep: advance the epoch, trace roots, then free unmarked nodes.
+// Old marks need clearing only when the epoch would overflow.
 void gl_gc_collect(void) {
     if (gl_memory_heap == NULL) {
         return;
     }
 
     gl_value_t *current = gl_memory_heap->head;
-    while (current != NULL) {
-        current->gc_marked = 0;
-        current = current->next_in_heap;
+    if (gl_gc_epoch == INT_MAX) {
+        while (current != NULL) {
+            current->gc_marked = 0;
+            current = current->next_in_heap;
+        }
+        gl_gc_epoch = 0;
     }
+    ++gl_gc_epoch;
 
     gl_mark_stack_t stack = {0};
 
-    __gl_trace_environment(&stack, gl_global_env);
+    __gl_trace_value(&stack, gl_global_env);
 
     if (gl_call_stack_initialized && gl_call_stack.size > 0) {
         for (size_t i = 0; i < gl_call_stack.size; ++i) {
             gl_call_frame_t *frame = __gl_call_stack_at(&gl_call_stack, i);
             if (frame && frame->env) {
-                __gl_trace_environment(&stack, frame->env);
+                __gl_trace_value(&stack, frame->env);
             }
         }
     }
@@ -284,12 +281,16 @@ void gl_gc_collect(void) {
 
     __gl_mark_drain(&stack);
     free(stack.items);
+    if (stack.failed) {
+        // An incomplete trace cannot distinguish garbage from live values.
+        return;
+    }
 
     current = gl_memory_heap->head;
     gl_value_t *prev = NULL;
 
     while (current != NULL) {
-        if (!current->gc_marked) {
+        if (current->gc_marked != gl_gc_epoch) {
             gl_value_t *next = current->next_in_heap;
 
             if (prev == NULL) {

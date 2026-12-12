@@ -26,10 +26,52 @@ static void __emit_syntax_error(gl_location_t loc, const char *msg) {
     gl_diagnostic_report_error(gl_make_error(GL_SYNTAX_ERROR, GL_ERROR, loc, (char *)msg));
 }
 
+static int __gl_check_acyclic_list(gl_ast_node_t *list, gl_location_t loc, const char *form) {
+    gl_ast_node_t *slow = list;
+    gl_ast_node_t *fast = list;
+    while (fast != NULL && fast->type == GL_AST_CONS) {
+        fast = fast->value.cons.cdr;
+        if (fast == NULL || fast->type != GL_AST_CONS) {
+            break;
+        }
+        fast = fast->value.cons.cdr;
+        slow = slow->value.cons.cdr;
+        if (slow == fast) {
+            char buf[128];
+            snprintf(buf, sizeof(buf), "%s requires an acyclic list", form);
+            __emit_syntax_error(slow->location, buf);
+            return 0;
+        }
+    }
+    (void)loc;
+    return 1;
+}
+
+static int __gl_check_proper_list(gl_ast_node_t *list, gl_location_t loc, const char *form) {
+    if (!__gl_check_acyclic_list(list, loc, form)) {
+        return 0;
+    }
+
+    while (list != NULL && list->type == GL_AST_CONS) {
+        list = list->value.cons.cdr;
+    }
+    if (list != NULL && list->type == GL_AST_NIL) {
+        return 1;
+    }
+
+    char buf[128];
+    snprintf(buf, sizeof(buf), "%s requires a proper list", form);
+    __emit_syntax_error(list != NULL ? list->location : loc, buf);
+    return 0;
+}
+
 // Only the selected branch is evaluated; without an alternate the result is nil.
 GL_SPECIAL_FORM(if) {
     if (!args || args->type != GL_AST_CONS) {
         __emit_syntax_error(args ? args->location : (gl_location_t){0}, "if requires a condition");
+        return NULL;
+    }
+    if (!__gl_check_proper_list(args, args->location, "if")) {
         return NULL;
     }
 
@@ -86,6 +128,15 @@ static gl_function_param_t **__gl_realloc_params(gl_function_param_t **params, s
     return grown;
 }
 
+static int __gl_param_name_seen(gl_function_param_t **params, size_t count, const char *name) {
+    for (size_t i = 0; i < count; ++i) {
+        if (strcmp(params[i]->name, name) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 // Parses a lambda list into required, &optional (with defaults), and &rest params.
 static gl_function_params_t *__gl_parse_function_params(gl_location_t loc, gl_ast_node_t *params) {
     if (!params || params->type == GL_AST_NIL) {
@@ -96,6 +147,9 @@ static gl_function_params_t *__gl_parse_function_params(gl_location_t loc, gl_as
 
     if (params->type != GL_AST_CONS) {
         __emit_syntax_error(params->location, "Function parameters must be a list");
+        return NULL;
+    }
+    if (!__gl_check_proper_list(params, loc, "Function parameter list")) {
         return NULL;
     }
 
@@ -142,6 +196,10 @@ static gl_function_params_t *__gl_parse_function_params(gl_location_t loc, gl_as
                 __emit_syntax_error(item->location, "Required parameter name must be a symbol");
                 goto error;
             }
+            if (__gl_param_name_seen(temp, count, item->value.symbol)) {
+                __emit_syntax_error(item->location, "Duplicate parameter name");
+                goto error;
+            }
             if (count == capacity) {
                 capacity *= 2;
                 temp = __gl_realloc_params(temp, capacity);
@@ -149,6 +207,10 @@ static gl_function_params_t *__gl_parse_function_params(gl_location_t loc, gl_as
             temp[count++] = gl_function_param_make(item->value.symbol, GL_PARAM_REQUIRED, NULL);
         } else if (state == PARSE_STATE_OPTIONAL) {
             if (item->type == GL_AST_SYMBOL) {
+                if (__gl_param_name_seen(temp, count, item->value.symbol)) {
+                    __emit_syntax_error(item->location, "Duplicate parameter name");
+                    goto error;
+                }
                 if (count == capacity) {
                     capacity *= 2;
                     temp = __gl_realloc_params(temp, capacity);
@@ -159,6 +221,10 @@ static gl_function_params_t *__gl_parse_function_params(gl_location_t loc, gl_as
                 if (name_node->type != GL_AST_SYMBOL) {
                     __emit_syntax_error(name_node->location,
                                         "Optional parameter name must be a symbol");
+                    goto error;
+                }
+                if (__gl_param_name_seen(temp, count, name_node->value.symbol)) {
+                    __emit_syntax_error(name_node->location, "Duplicate parameter name");
                     goto error;
                 }
                 gl_ast_node_t *rest_spec = item->value.cons.cdr;
@@ -191,6 +257,10 @@ static gl_function_params_t *__gl_parse_function_params(gl_location_t loc, gl_as
         } else if (state == PARSE_STATE_REST) {
             if (item->type != GL_AST_SYMBOL) {
                 __emit_syntax_error(item->location, "&rest parameter name must be a symbol");
+                goto error;
+            }
+            if (__gl_param_name_seen(temp, count, item->value.symbol)) {
+                __emit_syntax_error(item->location, "Duplicate parameter name");
                 goto error;
             }
             if (curr->value.cons.cdr->type != GL_AST_NIL) {
@@ -240,6 +310,9 @@ GL_SPECIAL_FORM(defun) {
                             "defun requires a name and a parameter list");
         return NULL;
     }
+    if (!__gl_check_proper_list(args, args->location, "defun")) {
+        return NULL;
+    }
 
     gl_ast_node_t *name_node = gl_ast_cons_nth_car(args, 0);
     if (!name_node || name_node->type != GL_AST_SYMBOL) {
@@ -271,6 +344,9 @@ GL_SPECIAL_FORM(defmacro) {
     if (!args || args->type != GL_AST_CONS) {
         __emit_syntax_error(args ? args->location : (gl_location_t){0},
                             "defmacro requires a name and a parameter list");
+        return NULL;
+    }
+    if (!__gl_check_proper_list(args, args->location, "defmacro")) {
         return NULL;
     }
 
@@ -305,6 +381,9 @@ GL_SPECIAL_FORM(lambda) {
                             "lambda requires a parameter list");
         return NULL;
     }
+    if (!__gl_check_proper_list(args, args->location, "lambda")) {
+        return NULL;
+    }
 
     gl_ast_node_t *params = gl_ast_cons_nth_car(args, 0);
     gl_function_params_t *func_params = __gl_parse_function_params(args->location, params);
@@ -325,6 +404,9 @@ GL_SPECIAL_FORM(set) {
     if (!args || args->type != GL_AST_CONS) {
         __emit_syntax_error(args ? args->location : (gl_location_t){0},
                             "set requires a variable name and a value");
+        return NULL;
+    }
+    if (!__gl_check_proper_list(args, args->location, "set")) {
         return NULL;
     }
 
@@ -382,6 +464,9 @@ GL_SPECIAL_FORM(set_global) {
                             "set-global requires a variable name and a value");
         return NULL;
     }
+    if (!__gl_check_proper_list(args, args->location, "set-global")) {
+        return NULL;
+    }
 
     gl_ast_node_t *name_node = gl_ast_cons_nth_car(args, 0);
     if (!name_node || name_node->type != GL_AST_SYMBOL) {
@@ -431,8 +516,7 @@ GL_SPECIAL_FORM(progn) {
     if (args == NULL || args->type == GL_AST_NIL) {
         return gl_value_make_nil();
     }
-    if (args->type != GL_AST_CONS) {
-        __emit_syntax_error(args->location, "progn requires a list of forms");
+    if (!__gl_check_proper_list(args, args->location, "progn")) {
         return NULL;
     }
 
@@ -453,6 +537,9 @@ GL_SPECIAL_FORM(while) {
     if (!args || args->type != GL_AST_CONS) {
         __emit_syntax_error(args ? args->location : (gl_location_t){0},
                             "while requires a condition");
+        return NULL;
+    }
+    if (!__gl_check_proper_list(args, args->location, "while")) {
         return NULL;
     }
 
@@ -622,6 +709,10 @@ static gl_value_t *__gl_qq_wrap(const char *name, gl_value_t *value) {
 static gl_value_t *__gl_qq(gl_ast_node_t *node, size_t depth);
 
 static gl_value_t *__gl_qq_list(gl_ast_node_t *node, size_t depth) {
+    if (!__gl_check_acyclic_list(node, node->location, "quasiquote list")) {
+        return NULL;
+    }
+
     size_t root_mark = gl_gc_root_mark();
     gl_qq_items_t items = {0};
     gl_ast_node_t *cur = node;
@@ -975,11 +1066,17 @@ GL_SPECIAL_FORM(let) {
                             "let requires a bindings list and a body");
         return NULL;
     }
+    if (!__gl_check_proper_list(args, args->location, "let")) {
+        return NULL;
+    }
 
     gl_ast_node_t *bindings_node = args->value.cons.car;
     if (bindings_node->type != GL_AST_CONS && bindings_node->type != GL_AST_NIL) {
         __emit_syntax_error(bindings_node->location,
                             "First argument to let must be a list of bindings");
+        return NULL;
+    }
+    if (!__gl_check_proper_list(bindings_node, bindings_node->location, "let binding list")) {
         return NULL;
     }
 
@@ -1065,11 +1162,17 @@ GL_SPECIAL_FORM(let_star) {
                             "let* requires a bindings list and a body");
         return NULL;
     }
+    if (!__gl_check_proper_list(args, args->location, "let*")) {
+        return NULL;
+    }
 
     gl_ast_node_t *bindings_node = args->value.cons.car;
     if (bindings_node->type != GL_AST_CONS && bindings_node->type != GL_AST_NIL) {
         __emit_syntax_error(bindings_node->location,
                             "First argument to let* must be a list of bindings");
+        return NULL;
+    }
+    if (!__gl_check_proper_list(bindings_node, bindings_node->location, "let* binding list")) {
         return NULL;
     }
 
@@ -1127,6 +1230,9 @@ GL_SPECIAL_FORM(pragma) {
         gl_diagnostic_report_variadic_arity_error(args->location, 1, 0);
         return NULL;
     }
+    if (!__gl_check_proper_list(args, args->location, "pragma")) {
+        return NULL;
+    }
 
     gl_ast_node_t *name_node = gl_ast_cons_nth_car(args, 0);
     if (!name_node || name_node->type != GL_AST_SYMBOL) {
@@ -1164,6 +1270,9 @@ GL_SPECIAL_FORM(for) {
     if (args->type != GL_AST_CONS) {
         __emit_syntax_error(args->location,
                             "Malformed for form: expected list of variable name and collection");
+        return NULL;
+    }
+    if (!__gl_check_proper_list(args, args->location, "for")) {
         return NULL;
     }
 
@@ -1205,6 +1314,7 @@ GL_SPECIAL_FORM(for) {
     size_t root_mark = gl_gc_root_mark();
     gl_value_t *iter_coll = gl_eval(iter_coll_node);
     if (!iter_coll) {
+        gl_gc_roots_release(root_mark);
         return NULL;
     }
     gl_gc_push_root(iter_coll);
@@ -1303,6 +1413,9 @@ GL_SPECIAL_FORM(add_to_list) {
                             "&optional append)");
         return NULL;
     }
+    if (!__gl_check_proper_list(args, args->location, "add-to-list")) {
+        return NULL;
+    }
 
     gl_ast_node_t *var_node = args->value.cons.car;
     const char *var_name = NULL;
@@ -1355,6 +1468,7 @@ GL_SPECIAL_FORM(add_to_list) {
     size_t root_mark = gl_gc_root_mark();
     gl_value_t *elem = gl_eval(elem_node);
     if (!elem) {
+        gl_gc_roots_release(root_mark);
         return NULL;
     }
     gl_gc_push_root(elem);
@@ -1456,6 +1570,9 @@ GL_SPECIAL_FORM(defvar) {
                             "[&optional docstring]])");
         return NULL;
     }
+    if (!__gl_check_proper_list(args, args->location, "defvar")) {
+        return NULL;
+    }
 
     gl_ast_node_t *name_node = gl_ast_cons_nth_car(args, 0);
     if (!name_node || name_node->type != GL_AST_SYMBOL) {
@@ -1521,6 +1638,9 @@ GL_SPECIAL_FORM(defconst) {
         __emit_syntax_error(args ? args->location : (gl_location_t){0},
                             "defconst requires a constant name and value: (defconst name value "
                             "[&optional docstring])");
+        return NULL;
+    }
+    if (!__gl_check_proper_list(args, args->location, "defconst")) {
         return NULL;
     }
 

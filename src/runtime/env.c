@@ -29,10 +29,16 @@ gl_value_t *gl_global_env = NULL;
 typedef struct {
     gl_env_t env;
     gl_value_table_t variables;
+    gl_env_param_t params[];
 } gl_env_frame_t;
 
-gl_env_t *gl_make_env(gl_value_t *parent) {
-    gl_env_frame_t *frame = gl_xmalloc(sizeof(gl_env_frame_t));
+gl_env_t *gl_make_env(gl_value_t *parent) { return gl_make_env_with_params(parent, 0); }
+
+gl_env_t *gl_make_env_with_params(gl_value_t *parent, size_t count) {
+    if (count > (SIZE_MAX - sizeof(gl_env_frame_t)) / sizeof(gl_env_param_t)) {
+        gl_alloc_fail();
+    }
+    gl_env_frame_t *frame = gl_xmalloc(sizeof(gl_env_frame_t) + count * sizeof(gl_env_param_t));
     gl_env_t *res = &frame->env;
 
     res->parent = parent;
@@ -42,9 +48,9 @@ gl_env_t *gl_make_env(gl_value_t *parent) {
     res->functions = NULL;
     res->constants = NULL;
 
-    res->params = NULL;
+    res->params = count > 0 ? frame->params : NULL;
     res->param_count = 0;
-    res->param_capacity = 0;
+    res->param_capacity = count;
     res->param_owner = NULL;
 
     return res;
@@ -244,7 +250,9 @@ void gl_env_destroy(gl_env_t *env) {
         free(env->constants);
         env->constants = NULL;
     }
-    free(env->params);
+    if (env->params != ((gl_env_frame_t *)env)->params) {
+        free(env->params);
+    }
     env->params = NULL;
     env->param_capacity = 0;
     env->param_count = 0;
@@ -279,7 +287,13 @@ void gl_env_bind_param(gl_env_t *env, const char *sym, gl_value_t *val) {
 
     if (env->param_count == env->param_capacity) {
         size_t capacity = env->param_capacity == 0 ? 4 : env->param_capacity * 2;
-        env->params = gl_xrealloc(env->params, capacity * sizeof(gl_env_param_t));
+        if (env->params == ((gl_env_frame_t *)env)->params) {
+            gl_env_param_t *params = gl_xmalloc(capacity * sizeof(gl_env_param_t));
+            memcpy(params, env->params, env->param_count * sizeof(gl_env_param_t));
+            env->params = params;
+        } else {
+            env->params = gl_xrealloc(env->params, capacity * sizeof(gl_env_param_t));
+        }
         env->param_capacity = capacity;
     }
     env->params[env->param_count].name = sym;
@@ -324,19 +338,19 @@ void gl_env_set_const(gl_env_t *env, const char *sym, gl_value_t *val) {
 }
 
 int gl_env_is_const(gl_env_t *env, const char *sym) {
-    if (!env || !sym) {
+    if (!sym) {
         return 0;
     }
-    if (env->constants != NULL && gl_value_table_get(env->constants, sym) != NULL) {
-        return 1;
-    }
-    // A nearer ordinary binding shadows an outer constant, so a parameter or a
-    // let variable named "t" is writable even though the global "t" is not.
-    if (gl_env_has_local_var(env, sym)) {
-        return 0;
-    }
-    if (env->parent != NULL) {
-        return gl_env_is_const((gl_env_t *)env->parent->val, sym);
+    while (env != NULL) {
+        if (env->constants != NULL && gl_value_table_get(env->constants, sym) != NULL) {
+            return 1;
+        }
+        // A nearer ordinary binding shadows an outer constant, so a parameter or a
+        // let variable named "t" is writable even though the global "t" is not.
+        if (gl_env_has_local_var(env, sym)) {
+            return 0;
+        }
+        env = env->parent != NULL ? (gl_env_t *)env->parent->val : NULL;
     }
     return 0;
 }
@@ -382,19 +396,14 @@ gl_value_t *gl_env_get_callable(gl_env_t *env, const char *sym) {
 }
 
 gl_value_t *gl_env_get_fun(gl_env_t *env, const char *sym) {
-    gl_value_t **obj = env->functions ? gl_value_table_get(env->functions, sym) : NULL;
-
-    gl_value_t *res = (obj != NULL ? *obj : NULL);
-
-    // Checking for function in parent environment if not found in current
-    if (res == NULL && env->parent != NULL) {
-        return gl_env_get_fun((gl_env_t *)env->parent->val, sym);
+    while (env != NULL) {
+        gl_value_t **obj = env->functions ? gl_value_table_get(env->functions, sym) : NULL;
+        if (obj != NULL && *obj != NULL) {
+            return *obj;
+        }
+        env = env->parent != NULL ? (gl_env_t *)env->parent->val : NULL;
     }
-    // If have not found in parent environments, return NULL
-    if (res == NULL) {
-        return NULL;
-    }
-    return res;
+    return NULL;
 }
 
 // Levenshtein distance, abandoned as soon as it can no longer stay under the

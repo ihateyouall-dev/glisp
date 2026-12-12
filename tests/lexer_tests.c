@@ -201,6 +201,43 @@ void lexer_encoding_test(void) {
     gl_lex_token_vector_destroy(&utf8_tokens);
 }
 
+void lexer_boundaries_test(void) {
+    gl_lexer_t lexer = gl_make_lexer("\n]\n", "");
+    gl_lex_token_t token = gl_lexer_next(&lexer);
+
+    TEST(token.type == GL_LEX_RSPAREN, "Token after leading newline");
+    TEST(token.location.line == 2 && token.location.column == 1, "Leading newline location");
+    gl_lex_token_destroy(&token);
+    token = gl_lexer_next(&lexer);
+    TEST(token.location.line == 3 && token.location.column == 1, "Trailing newline location");
+    gl_lex_token_destroy(&token);
+
+    lexer = gl_make_lexer("a\0z", "");
+    token = gl_lexer_next(&lexer);
+    gl_lex_token_destroy(&token);
+    TEST(gl_lexer_peek(&lexer) == '\0', "Peek at EOF");
+    gl_lexer_advance(&lexer);
+    TEST(lexer.location.pos == lexer.len && gl_lexer_current(&lexer) == '\0', "Advance at EOF");
+
+    lexer = gl_make_lexer("#!", "");
+    token = gl_lexer_next(&lexer);
+    TEST(token.type == GL_LEX_EOF, "Empty shebang line");
+    gl_lex_token_destroy(&token);
+}
+
+void lexer_numeric_syntax_test(void) {
+    gl_lexer_t lexer = gl_make_lexer("-0 42 -23 0.00001 -1.25 1. 1e3 1.2.3 +1 .5 12\xC3\xA9", "");
+    gl_lex_token_type_t types[] = {GL_LEX_INTLITERAL,   GL_LEX_INTLITERAL,   GL_LEX_INTLITERAL,
+                                   GL_LEX_FLOATLITERAL, GL_LEX_FLOATLITERAL, GL_LEX_SYMBOL,
+                                   GL_LEX_SYMBOL,       GL_LEX_SYMBOL,       GL_LEX_SYMBOL,
+                                   GL_LEX_SYMBOL,       GL_LEX_SYMBOL};
+    for (size_t i = 0; i < sizeof(types) / sizeof(types[0]); ++i) {
+        gl_lex_token_t token = gl_lexer_next(&lexer);
+        TEST(token.type == types[i], "Numeric literal syntax");
+        gl_lex_token_destroy(&token);
+    }
+}
+
 int main(void) {
     lexer_test();
     lexer_tokenize_test();
@@ -208,6 +245,9 @@ int main(void) {
     lexer_bracket_tokens_test();
     lexer_macros_tokens_test();
     lexer_encoding_test();
+    lexer_unterminated_strliteral_test();
+    lexer_boundaries_test();
+    lexer_numeric_syntax_test();
 
     return test_status;
 }

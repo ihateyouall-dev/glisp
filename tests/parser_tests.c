@@ -2,6 +2,7 @@
 #include "parser.h"
 #include "test.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 int test_status = 0;
@@ -253,6 +254,14 @@ void test_parse_nesting_limit(void) {
     gl_ast_node_t *node = gl_parser_parse(&parser);
     TEST(node == NULL, "Deep nesting is rejected");
     gl_parser_destroy(&parser);
+
+    memset(src, '\'', depth);
+    src[depth] = '0';
+    src[depth + 1] = '\0';
+    parser = gl_make_parser(src, "");
+    node = gl_parser_parse(&parser);
+    TEST(node == NULL, "Deep prefix nesting is rejected");
+    gl_parser_destroy(&parser);
 }
 
 // Integers that do not fit in int64_t become bignum literals; floats that
@@ -333,6 +342,70 @@ void test_parse_dangling_quote(void) {
     gl_parser_destroy(&parser);
 }
 
+void test_parse_reader_edges(void) {
+    const char *bad[] = {"(. 1)",    "(1 .)", "(1 . . 2)", "(1 . 2 3)",
+                         "(1 . [2)", "[1}",   "{1]",       "(1 \"abc\\"};
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i) {
+        gl_parser_t parser = gl_make_parser(bad[i], "");
+        gl_ast_node_t *node = gl_parser_parse(&parser);
+        TEST(node == NULL, "Malformed reader input is rejected");
+        gl_ast_destroy(node);
+        gl_parser_destroy(&parser);
+    }
+
+    gl_parser_t parser = gl_make_parser("(1 2 . 3)", "");
+    gl_ast_node_t *node = gl_parser_parse(&parser);
+    TEST(gl_ast_cons_length(node) == 2, "Dotted list cons length");
+    TEST(gl_ast_cons_length(NULL) == 0, "Null AST cons length");
+    gl_ast_node_t *copy = gl_ast_copy(node);
+    gl_ast_destroy(node);
+    gl_parser_destroy(&parser);
+    gl_ast_node_t *tail = gl_ast_cons_nth_cdr(copy, 1);
+    TEST(tail != NULL && tail->type == GL_AST_INT && tail->value.integral == 3,
+         "Dotted tail survives AST copy");
+    gl_ast_destroy(copy);
+}
+
+void test_parse_long_literals(void) {
+    size_t len = 100000;
+    char *src = malloc(len + 2);
+    TEST(src != NULL, "Long literal buffer");
+    if (src == NULL) {
+        return;
+    }
+    src[0] = '-';
+    memset(src + 1, '9', len);
+    src[len + 1] = '\0';
+
+    gl_parser_t parser = gl_make_parser(src, "");
+    gl_ast_node_t *node = gl_parser_parse(&parser);
+    gl_ast_node_t *copy = gl_ast_copy(node);
+    gl_ast_destroy(node);
+    gl_parser_destroy(&parser);
+    TEST(copy != NULL && copy->type == GL_AST_BIGNUM && strcmp(copy->value.bigint, src) == 0,
+         "Long integer keeps every digit after AST copy");
+    gl_ast_destroy(copy);
+
+    memset(src, '0', len);
+    src[len] = '7';
+    parser = gl_make_parser(src, "");
+    node = gl_parser_parse(&parser);
+    TEST(node != NULL && node->type == GL_AST_INT && node->value.integral == 7,
+         "Long leading zeros keep small integer type");
+    gl_ast_destroy(node);
+    gl_parser_destroy(&parser);
+
+    src[len - 1] = '.';
+    src[len] = '5';
+    parser = gl_make_parser(src, "");
+    node = gl_parser_parse(&parser);
+    TEST(node != NULL && node->type == GL_AST_FLOAT && node->value.floating == 0.5L,
+         "Long decimal keeps exact fractional value");
+    gl_ast_destroy(node);
+    gl_parser_destroy(&parser);
+    free(src);
+}
+
 void parser_test(void) {
     test_parse_int();
     test_parse_float();
@@ -352,6 +425,8 @@ void parser_test(void) {
     test_parse_numeric_overflow();
     test_parse_quasiquote_sugar();
     test_parse_dangling_quote();
+    test_parse_reader_edges();
+    test_parse_long_literals();
 }
 
 int main(void) {

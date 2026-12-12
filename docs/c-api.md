@@ -132,7 +132,9 @@ typedef struct gl_value_t {
   `gl_call_function`/`apply`.
 - Accessors validate the type with `assert` and return the payload:
   `gl_value_get_*`.
-- `gl_value_copy(value)` deep-copies the value (lists are copied recursively).
+- `gl_value_copy(value)` copies mutable collection graphs without changing their
+  shape: shared and cyclic references stay shared and cyclic within the copy.
+  Environment values retain identity; file copies share their underlying handle.
 - `gl_value_compare(a, b)` returns `0` when equal and a positive/negative value
   otherwise; it implements the language's `=` semantics, including mixed
   int/float comparison.

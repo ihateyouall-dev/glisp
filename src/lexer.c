@@ -5,6 +5,7 @@
 
 #include "lexer.h"
 
+#include "utils/alloc.h"
 #include "vector.h"
 
 #include <ctype.h>
@@ -48,7 +49,7 @@ void gl_lexer_init(gl_lexer_t *lexer, const char *src, char *unit_name) {
     }
 
     // Detecting UNIX shebang
-    if (lexer->len > lexer->location.pos + 2 && src[lexer->location.pos] == '#' &&
+    if (lexer->len >= lexer->location.pos + 2 && src[lexer->location.pos] == '#' &&
         src[lexer->location.pos + 1] == '!') {
         __lexer_skip_line(lexer);
     }
@@ -56,14 +57,19 @@ void gl_lexer_init(gl_lexer_t *lexer, const char *src, char *unit_name) {
 
 char gl_lexer_current(gl_lexer_t *lexer) { return lexer->location.src[lexer->location.pos]; }
 
-char gl_lexer_peek(gl_lexer_t *lexer) { return lexer->location.src[lexer->location.pos + 1]; }
+char gl_lexer_peek(gl_lexer_t *lexer) {
+    return lexer->location.pos < lexer->len ? lexer->location.src[lexer->location.pos + 1] : '\0';
+}
 
 void gl_lexer_advance(gl_lexer_t *lexer) {
-    unsigned char ch = (unsigned char)lexer->location.src[++lexer->location.pos];
+    if (lexer->location.pos >= lexer->len) {
+        return;
+    }
+    unsigned char ch = (unsigned char)lexer->location.src[lexer->location.pos++];
 
     if (ch == '\n') {
         ++lexer->location.line;
-        lexer->location.column = 0;
+        lexer->location.column = 1;
     } else if ((ch & 0xC0) != 0x80) {
         // A UTF-8 continuation byte belongs to the previous character, so it
         // must not advance the column.
@@ -87,7 +93,7 @@ static void __lexer_skip_line(gl_lexer_t *lexer) {
 // Skips whitespace and semicolon line comments.
 static void __lexer_skip_empty(gl_lexer_t *lexer) {
 begin:
-    while (isspace(gl_lexer_current(lexer))) {
+    while (isspace((unsigned char)gl_lexer_current(lexer))) {
         gl_lexer_advance(lexer);
     }
 
@@ -157,7 +163,7 @@ static gl_lex_token_t __lexer_read_token(gl_lexer_t *lexer) {
             gl_lexer_advance(lexer);
         }
         size_t length = lexer->location.pos - start_pos;
-        res.value = malloc(length + 1);
+        res.value = gl_xmalloc(length + 1);
         const char *start = lexer->location.src + start_pos;
         memcpy(res.value, start, length);
         res.value[length] = '\0';
@@ -198,25 +204,29 @@ static gl_lex_token_t __lexer_read_token(gl_lexer_t *lexer) {
     // Numeric literals: optional '-', decimal digits, and an optional
     // fractional part. Signed values are only recognized when '-' precedes a digit.
     // Detecting possible numeric literal
-    if (isdigit(gl_lexer_current(lexer)) ||
-        (gl_lexer_current(lexer) == '-' && isdigit(gl_lexer_peek(lexer)))) {
+    if (isdigit((unsigned char)gl_lexer_current(lexer)) ||
+        (gl_lexer_current(lexer) == '-' && isdigit((unsigned char)gl_lexer_peek(lexer)))) {
         res.type = GL_LEX_INTLITERAL;
-        if (gl_lexer_current(lexer) == '-') {
-            gl_lexer_advance(lexer);
+        const char *end = start;
+        if (*end == '-') {
+            ++end;
         }
-        while (isdigit(gl_lexer_current(lexer))) {
-            gl_lexer_advance(lexer);
+        while (isdigit((unsigned char)*end)) {
+            ++end;
         }
         // Detecting float literal; a bare trailing dot is not one, so "1." is
         // not a number (string->number rejects it as well).
-        if (gl_lexer_current(lexer) == '.' && isdigit((unsigned char)gl_lexer_peek(lexer))) {
+        if (*end == '.' && isdigit((unsigned char)end[1])) {
             res.type = GL_LEX_FLOATLITERAL;
-            gl_lexer_advance(lexer);
+            ++end;
             // Counting rest of digits after delimiter
-            while (isdigit(gl_lexer_current(lexer))) {
-                gl_lexer_advance(lexer);
+            while (isdigit((unsigned char)*end)) {
+                ++end;
             }
         }
+        // Decimal digits cannot change the line or contain UTF-8 continuation bytes.
+        lexer->location.pos += (size_t)(end - start);
+        lexer->location.column += (size_t)(end - start);
     }
     while (__issymbol(gl_lexer_current(lexer))) {
         res.type = GL_LEX_SYMBOL;
@@ -233,7 +243,7 @@ static gl_lex_token_t __lexer_read_token(gl_lexer_t *lexer) {
     const size_t current_pos = lexer->location.pos;
     const size_t length = current_pos - start_pos;
 
-    res.value = malloc(length + 1);
+    res.value = gl_xmalloc(length + 1);
 
     memcpy(res.value, start, length);
     res.value[length] = '\0';

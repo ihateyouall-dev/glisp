@@ -35,11 +35,15 @@ void gl_call_stack_push_call(gl_value_t *callee, gl_ast_node_t *function_node) {
     assert(callee->type == GL_VAL_FUNCTION || callee->type == GL_VAL_MACRO);
 
     gl_function_t *function = callee->val;
-    gl_value_t *local_env = gl_value_make_env(gl_make_env(function->closure));
+    gl_value_t *local_env = gl_value_make_env(
+        gl_make_env_with_params(function->closure, function->params ? function->params->size : 0));
     gl_env_set_param_owner((gl_env_t *)local_env->val, callee);
-    __gl_call_stack_push_back(&gl_call_stack, (gl_call_frame_t){.call_node = function_node,
-                                                                .func_name = function->name,
-                                                                .env = local_env});
+    __gl_call_stack_push_back(
+        &gl_call_stack,
+        (gl_call_frame_t){.has_call_site = function_node != NULL,
+                          .location = function_node ? function_node->location : (gl_location_t){0},
+                          .func_name = function->name,
+                          .env = local_env});
 }
 
 void gl_call_stack_pop_call(void) { __gl_call_stack_pop_back(&gl_call_stack); }
@@ -48,7 +52,10 @@ void gl_call_stack_push_env(gl_value_t *env, gl_ast_node_t *call_node, const cha
     gl_init_call_stack();
     __gl_call_stack_push_back(
         &gl_call_stack,
-        (gl_call_frame_t){.call_node = call_node, .func_name = (char *)name, .env = env});
+        (gl_call_frame_t){.has_call_site = call_node != NULL,
+                          .location = call_node ? call_node->location : (gl_location_t){0},
+                          .func_name = (char *)name,
+                          .env = env});
 }
 
 void gl_call_stack_pop_env(void) {
@@ -58,9 +65,8 @@ void gl_call_stack_pop_env(void) {
 }
 
 static void __gl_print_call_frame(gl_call_frame_t frame) {
-    fprintf(stderr, "  at - %s:%zu:%zu (%s)\n", frame.call_node->location.unit_name,
-            frame.call_node->location.line, frame.call_node->location.column,
-            frame.func_name != NULL ? frame.func_name : "anonymous");
+    fprintf(stderr, "  at - %s:%zu:%zu (%s)\n", frame.location.unit_name, frame.location.line,
+            frame.location.column, frame.func_name != NULL ? frame.func_name : "anonymous");
 }
 
 // Pops and prints every frame from top to bottom. The stack is left empty.
@@ -79,19 +85,19 @@ void gl_call_stack_print_stacktrace() {
     // Frames without a call site (load, for, let) carry no printable position,
     // so they are excluded from the count as well as from the output.
     for (size_t i = 0; i < gl_call_stack.size; ++i) {
-        if (__gl_call_stack_at(&gl_call_stack, i)->call_node != NULL) {
+        if (__gl_call_stack_at(&gl_call_stack, i)->has_call_site) {
             ++total;
         }
     }
 
     for (size_t i = gl_call_stack.size; i > 0; --i) {
         gl_call_frame_t frame = __gl_call_stack_pop_back(&gl_call_stack);
-        if (frame.call_node == NULL) {
+        if (!frame.has_call_site) {
             continue;
         }
         if (printed < limit) {
             __gl_print_call_frame(frame);
-            gl_diagnostic_show_frame(frame.call_node->location);
+            gl_diagnostic_show_frame(frame.location);
             ++printed;
         }
     }

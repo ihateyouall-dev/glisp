@@ -206,9 +206,17 @@ static gl_ast_node_t *__gl_value_to_ast_list(gl_value_t *val, gl_location_t loca
                                              size_t depth) {
     size_t count = 0;
     gl_value_t *cur = val;
+    gl_value_t *slow = val;
     while (cur != NULL && cur->type == GL_VAL_CONS) {
         ++count;
         cur = gl_value_get_cons(cur)->cdr;
+        if (count % 2 == 0) {
+            slow = gl_value_get_cons(slow)->cdr;
+            if (cur == slow) {
+                __gl_emit_syntax_value_error(location, "cyclic list");
+                return NULL;
+            }
+        }
     }
 
     if (cur == NULL || cur->type != GL_VAL_NIL) {

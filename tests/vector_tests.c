@@ -8,6 +8,10 @@ VECTOR_DECLARE_DEFINE(int, vector)
 void dummy(int *) {} // NOLINT
 int copy_fn(int x) { return x; }
 
+VECTOR_DECLARE_DEFINE(int *, gl_ptr_vector)
+
+static void gl_count_destroy(int **val) { ++**val; }
+
 int main(void) {
     vector_t vec;
     vector_init(&vec, dummy);
@@ -62,6 +66,17 @@ int main(void) {
     TEST(vec.data == NULL, "Data after destroy");
     TEST(vec.size == 0, "Size after destroy");
     TEST(vec.capacity == 0, "Capacity after destroy");
+
+    int destroyed = 0;
+    gl_ptr_vector_t owner;
+    gl_ptr_vector_init(&owner, gl_count_destroy);
+    gl_ptr_vector_push_back(&owner, &destroyed);
+
+    gl_ptr_vector_t shallow = gl_ptr_vector_copy(&owner, NULL);
+    gl_ptr_vector_destroy(&shallow);
+    TEST(destroyed == 0, "Shallow copy does not destroy shared elements");
+    gl_ptr_vector_destroy(&owner);
+    TEST(destroyed == 1, "Shared elements are destroyed once by their owner");
 
     return test_status;
 }

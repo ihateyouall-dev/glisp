@@ -88,7 +88,7 @@
      ;; integer would overflow. NaN and the infinities pass through unchanged.
      (if (or (not (= x x)) (> x 9223372036854775807.0) (< x -9223372036854775808.0))
          x
-         (float (int x))))
+         (copysign (float (int x)) x)))
     (else (float x))))
 
 (defun signum (x)
@@ -105,7 +105,7 @@
   (cond
     ((and (int? a) (int? b)) (% a b))
     ;; A finite number over an infinite divisor has a zero quotient.
-    ((and (not (finite? b)) (or (> b 0.0) (< b 0.0))) (float a))
+    ((and (finite? a) (not (finite? b)) (or (> b 0.0) (< b 0.0))) (float a))
     (else (- a (* b (trunc (/ (float a) (float b))))))))
 
 (defun mod (a b)
@@ -116,7 +116,7 @@
      (let ((r (% a b)))
        (if (or (= r 0) (= (signum r) (signum b))) r (+ r b))))
     ;; A finite number over an infinite divisor has a zero quotient.
-    ((and (not (finite? b)) (or (> b 0.0) (< b 0.0))) (float a))
+    ((and (finite? a) (not (finite? b)) (or (> b 0.0) (< b 0.0))) (float a))
     (else (- a (* b (floor (/ (float a) (float b))))))))
 
 (defun finite? (x)
@@ -243,11 +243,24 @@
 
 (defun sinh (x)
   (assert (number? x) "X must be number")
-  (/ (- (exp x) (exp (- x))) 2))
+  (let ((ax (abs (float x))))
+    (cond
+      ;; Subtracting the exponentials cancels for tiny X.
+      ((< ax 0.001)
+       (let ((xx (* ax ax)))
+         (* (float x) (+ 1.0 (* xx (+ (/ 1.0 6.0) (/ xx 120.0)))))))
+      ;; Halving before the product keeps a representable result finite.
+      ((> ax 40.0)
+       (let ((e (exp (/ ax 2.0))))
+         (copysign (* (/ e 2.0) e) x)))
+      (else (/ (- (exp x) (exp (- x))) 2)))))
 
 (defun cosh (x)
   (assert (number? x) "X must be number")
-  (/ (+ (exp x) (exp (- x))) 2))
+  (if (> (abs x) 40.0)
+      (let ((e (exp (/ (abs (float x)) 2.0))))
+        (* (/ e 2.0) e))
+      (/ (+ (exp x) (exp (- x))) 2)))
 
 (defun tanh (x)
   (assert (number? x) "X must be number")
@@ -266,11 +279,17 @@
 
 (defun sech (x)
   (assert (number? x) "X must be number")
-  (/ 1 (cosh x)))
+  (if (> (abs x) 40.0)
+      (let ((e (exp (/ (- (abs (float x))) 2.0))))
+        (* (* 2.0 e) e))
+      (/ 1.0 (cosh x))))
 
 (defun csch (x)
   (assert (number? x) "X must be number")
-  (/ 1 (sinh x)))
+  (if (> (abs x) 40.0)
+      (let ((e (exp (/ (- (abs (float x))) 2.0))))
+        (copysign (* (* 2.0 e) e) x))
+      (/ 1.0 (sinh x))))
 
 (defun asinh (x)
   (assert (number? x) "X must be number")
@@ -280,7 +299,9 @@
       (- (asinh (- x)))
       (cond
         ;; log(1 + x) keeps no significant digit of a tiny X.
-        ((< x 0.00001) (- x (/ (* x x x) 6.0)))
+        ((< x 0.001)
+         (let ((xx (* x x)))
+           (* (float x) (- 1.0 (* xx (- (/ 1.0 6.0) (* xx (/ 3.0 40.0))))))))
         ;; x * x overflows for huge X, where the result is log(2x). The
         ;; threshold is written out because the reader has no exponent syntax.
         ((> x 1000000000000000000.0) (+ (log x) (log 2.0)))
@@ -295,9 +316,10 @@
 
 (defun atanh (x)
   (assert (and (number? x) (< (abs x) 1.0)) "X must be in range (-1, 1)")
-  (if (< (abs x) 0.00001)
+  (if (< (abs x) 0.001)
       ;; log(1 + 2x) keeps no significant digit of a tiny X.
-      (+ x (/ (* x x x) 3.0))
+      (let ((xx (* x x)))
+        (* (float x) (+ 1.0 (* xx (+ (/ 1.0 3.0) (* xx (+ (/ 1.0 5.0) (/ xx 7.0))))))))
       (* 0.5 (log (/ (+ 1 x) (- 1 x))))))
 
 (defun acoth (x)
@@ -307,9 +329,14 @@
 
 (defun asech (x)
   (assert (and (number? x) (> x 0) (<= x 1)) "X must be in range (0, 1]")
-  (log (/ (+ 1 (sqrt (- 1 (* x x)))) x)))
+  (if (> x 0.5)
+      ;; Factoring 1-x^2 avoids cancellation near one.
+      (atanh (sqrt (* (- 1.0 x) (+ 1.0 x))))
+      (- (log (+ 1.0 (sqrt (- 1.0 (* x x))))) (log x))))
 
 (defun acsch (x)
   (assert (and (number? x) (not (= x 0))) "X must be non-zero number")
-  ;; The direct formula divides by an integer X and cancels; 1/x is exact.
-  (asinh (/ 1.0 x)))
+  ;; A tiny reciprocal overflows even though its logarithm remains finite.
+  (if (< (abs x) 0.000000000000000001)
+      (copysign (- (log 2.0) (log (abs x))) x)
+      (asinh (/ 1.0 x))))

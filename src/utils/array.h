@@ -9,6 +9,7 @@
 
 #include <assert.h>
 #include <stddef.h>
+#include <stdint.h>
 
 /**
  * Declares a fixed-size typed array named @p Name with elements of type @p T.
@@ -30,6 +31,9 @@
 
 #define ARRAY_DEFINE(T, Name)                                                                      \
     void Name##_init(Name##_t *arr, size_t size, void (*destroy_fn)(T *)) {                        \
+        if (size > SIZE_MAX / sizeof(T)) {                                                         \
+            gl_alloc_fail();                                                                       \
+        }                                                                                          \
         arr->data = size > 0 ? gl_xmalloc(sizeof(T) * size) : NULL;                                \
         arr->size = size;                                                                          \
         arr->destroy_fn = destroy_fn;                                                              \

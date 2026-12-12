@@ -47,6 +47,9 @@ extern gl_value_t *gl_global_env;
 /** Allocates a frame whose parent is @p parent (a GL_VAL_ENV, or NULL). */
 gl_env_t *gl_make_env(gl_value_t *parent);
 
+/** Allocates a frame with room for @p count parameters in the same allocation. */
+gl_env_t *gl_make_env_with_params(gl_value_t *parent, size_t count);
+
 /** Builds the initial global frame with builtins, special forms, and constants. */
 gl_env_t *gl_make_global_env(void);
 

@@ -60,7 +60,7 @@ gl_ast_node_t *gl_ast_cons_nth_car(gl_ast_node_t *cons, size_t n);
 /** Returns the cdr of the @p n-th cons cell in @p cons, or NULL if too short. */
 gl_ast_node_t *gl_ast_cons_nth_cdr(gl_ast_node_t *cons, size_t n);
 
-/** Counts the elements of a proper cons list. */
+/** Counts cons cells, excluding a dotted tail; NULL has length zero. */
 size_t gl_ast_cons_length(gl_ast_node_t *cons);
 
 /** Wraps @p node in a (quote ...) form. */
