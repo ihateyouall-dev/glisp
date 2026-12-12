@@ -33,7 +33,7 @@ frozen.
   stack traces.
 - **Code as data.** `read` turns text into data; `eval` runs data in the
   current environment.
-- **Readline REPL.** Interactive development with line editing, in-session
+- **Readline REPL.** Interactive development with line editing, persistent
   history, and multi-line input.
 - **Autoloaded standard library.** Math, list utilities, higher-order
   functions, type predicates, and I/O helpers.
@@ -114,6 +114,7 @@ Usage: glisp [options] [file]
 
 Options:
   --no-stdlib      Do not autoload the standard library
+  --no-history     Do not load or save REPL history
   -e, --eval EXPR  Evaluate an expression and exit; may be repeated
   -h, --help       Show help
   -v, --version    Show the version and exit
@@ -123,6 +124,7 @@ Options:
 - With `-e`/`--eval`, GLisp evaluates each `EXPR` in order and exits. A non-nil
   result is printed. `-e` cannot be combined with a file.
 - Without a file or an expression, GLisp starts the interactive REPL.
+- `--no-history` disables REPL history persistence for the session.
 - Scripts may start with a shebang:
 
 ```lisp
@@ -136,9 +138,19 @@ Options:
 | :--- | :--- |
 | `GLISP_STD_PATH` | Path to the standard library directory or `std.lisp`. |
 | `GLISP_STD` | Fallback alias for `GLISP_STD_PATH`. |
+| `GLISP_HISTORY` | `0` (also `false`, `no`, or `off`) disables REPL history persistence. |
+| `GLISP_HISTORY_FILE` | Path of the REPL history file. |
 
-If neither variable is set, GLisp looks for `./std/std.lisp` and then for the
-compiled-in source directory.
+If neither standard-library variable is set, GLisp looks for `./std/std.lisp`
+and then for the compiled-in source directory.
+
+When `GLISP_HISTORY_FILE` is unset, the REPL history lives in the platform state
+directory: `$XDG_STATE_HOME/glisp/history`, or
+`$HOME/.local/state/glisp/history` when `XDG_STATE_HOME` is not set, on POSIX;
+`%APPDATA%\glisp\history` on Windows. With no usable state directory it falls
+back to `.glisp_history` in the working directory. The file is loaded when the
+REPL starts and rewritten when it exits; an unreadable or unwritable file is
+ignored and never stops the session.
 
 ## Language at a glance
 
@@ -211,6 +223,7 @@ glisp/
 ├── main.lisp              Example script
 ├── src/
 │   ├── main.c             CLI entry point and REPL loop
+│   ├── repl_history.c/.h  REPL history location and persistence policy
 │   ├── lexer.c/.h         Tokenizer
 │   ├── parser.c/.h        S-expression parser
 │   ├── ast.c/.h           AST representation

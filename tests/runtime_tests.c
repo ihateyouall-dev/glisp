@@ -3,6 +3,7 @@
 #include "env.h"
 #include "memory.h"
 #include "parser.h"
+#include "repl_history.h"
 #include "runtime/eval.h"
 #include "test.h"
 #include "value.h"
@@ -10,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 
 #ifdef _WIN32
 #include <direct.h>
@@ -68,6 +70,134 @@ static int gl_test_make_temp(char *path, size_t size) {
 }
 
 int test_status = 0;
+
+// The history-path tests mutate process environment variables, so they snapshot
+// and restore whatever the test process inherited.
+static void __test_save_env(const char *name, char *buf, size_t size, int *was_set) {
+    const char *value = getenv(name);
+
+    *was_set = value != NULL;
+    if (value != NULL) {
+        snprintf(buf, size, "%s", value);
+    }
+}
+
+static void __test_restore_env(const char *name, const char *buf, int was_set) {
+    if (was_set) {
+        gl_test_setenv(name, buf);
+    } else {
+        gl_test_unsetenv(name);
+    }
+}
+
+void test_repl_history(void) {
+    char buf[GL_REPL_HISTORY_PATH_MAX];
+    char saved_override[GL_REPL_HISTORY_PATH_MAX] = "";
+    char saved_state[GL_REPL_HISTORY_PATH_MAX] = "";
+    char saved_home[GL_REPL_HISTORY_PATH_MAX] = "";
+    char saved_appdata[GL_REPL_HISTORY_PATH_MAX] = "";
+    char saved_history[GL_REPL_HISTORY_PATH_MAX] = "";
+    int had_override = 0;
+    int had_state = 0;
+    int had_home = 0;
+    int had_appdata = 0;
+    int had_history = 0;
+    char base[GL_REPL_HISTORY_PATH_MAX];
+    char parent[GL_REPL_HISTORY_PATH_MAX];
+    char file_path[GL_REPL_HISTORY_PATH_MAX];
+    struct stat info;
+
+    __test_save_env("GLISP_HISTORY_FILE", saved_override, sizeof saved_override, &had_override);
+    __test_save_env("GLISP_HISTORY", saved_history, sizeof saved_history, &had_history);
+#if defined(_WIN32)
+    __test_save_env("APPDATA", saved_appdata, sizeof saved_appdata, &had_appdata);
+#else
+    __test_save_env("XDG_STATE_HOME", saved_state, sizeof saved_state, &had_state);
+    __test_save_env("HOME", saved_home, sizeof saved_home, &had_home);
+#endif
+
+    // 1. GLISP_HISTORY_FILE overrides every platform default.
+    gl_test_setenv("GLISP_HISTORY_FILE", "/tmp/glisp_history_override");
+    TEST(gl_repl_history_resolve_path(buf, sizeof buf) != NULL, "history path resolves");
+    TEST(strcmp(buf, "/tmp/glisp_history_override") == 0, "history file override wins");
+
+    // 2. An empty override falls back to the platform state directory.
+    gl_test_setenv("GLISP_HISTORY_FILE", "");
+#if defined(_WIN32)
+    gl_test_setenv("APPDATA", "C:\\Users\\test\\AppData\\Roaming");
+    gl_repl_history_resolve_path(buf, sizeof buf);
+    TEST(strcmp(buf, "C:\\Users\\test\\AppData\\Roaming\\glisp\\history") == 0,
+         "history path uses APPDATA on Windows");
+    gl_test_setenv("APPDATA", "");
+#else
+    gl_test_setenv("XDG_STATE_HOME", "/home/test/.state");
+    gl_repl_history_resolve_path(buf, sizeof buf);
+    TEST(strcmp(buf, "/home/test/.state/glisp/history") == 0, "history path uses XDG_STATE_HOME");
+    gl_test_setenv("XDG_STATE_HOME", "");
+    gl_test_setenv("HOME", "/home/test");
+    gl_repl_history_resolve_path(buf, sizeof buf);
+    TEST(strcmp(buf, "/home/test/.local/state/glisp/history") == 0,
+         "history path falls back to HOME");
+    gl_test_setenv("HOME", "");
+#endif
+
+    TEST(strcmp(gl_repl_history_resolve_path(buf, sizeof buf), ".glisp_history") == 0,
+         "history path falls back to the current directory");
+    TEST(gl_repl_history_resolve_path(buf, 8) == NULL,
+         "history path reports a buffer that cannot hold the fallback");
+
+    // 3. GLISP_HISTORY selects persistence.
+    gl_test_unsetenv("GLISP_HISTORY");
+    TEST(gl_repl_history_is_enabled() == 1, "history is enabled by default");
+    gl_test_setenv("GLISP_HISTORY", "0");
+    TEST(gl_repl_history_is_enabled() == 0, "GLISP_HISTORY=0 disables history");
+    gl_test_setenv("GLISP_HISTORY", "OFF");
+    TEST(gl_repl_history_is_enabled() == 0, "GLISP_HISTORY=off disables history");
+    gl_test_setenv("GLISP_HISTORY", "false");
+    TEST(gl_repl_history_is_enabled() == 0, "GLISP_HISTORY=false disables history");
+    gl_test_setenv("GLISP_HISTORY", "1");
+    TEST(gl_repl_history_is_enabled() == 1, "GLISP_HISTORY=1 keeps history");
+    gl_test_setenv("GLISP_HISTORY", "yes");
+    TEST(gl_repl_history_is_enabled() == 1, "unrecognized GLISP_HISTORY keeps history");
+
+    // 4. Missing parent directories are created; a bare file name needs none.
+    TEST(gl_repl_history_ensure_parent_dir("glisp_history_plain_file") == 0,
+         "history path without a parent needs no directory");
+#if defined(_WIN32)
+    const char *temp_dir = getenv("TEMP");
+    if (temp_dir == NULL) {
+        temp_dir = ".";
+    }
+    snprintf(base, sizeof base, "%s\\glisp_hist_%ld", temp_dir, (long)_getpid());
+    snprintf(parent, sizeof parent, "%s\\nested", base);
+    snprintf(file_path, sizeof file_path, "%s\\history", parent);
+#else
+    snprintf(base, sizeof base, "/tmp/glisp_hist_%ld", (long)getpid());
+    snprintf(parent, sizeof parent, "%s/nested", base);
+    snprintf(file_path, sizeof file_path, "%s/history", parent);
+#endif
+    TEST(gl_repl_history_ensure_parent_dir(file_path) == 0,
+         "history parent directories are created");
+    TEST(stat(parent, &info) == 0 && (info.st_mode & S_IFMT) == S_IFDIR,
+         "history parent directory exists");
+#if defined(_WIN32)
+    _rmdir(parent);
+    _rmdir(base);
+#else
+    rmdir(parent);
+    rmdir(base);
+#endif
+
+    // Restore the inherited environment for the remaining suites.
+    __test_restore_env("GLISP_HISTORY_FILE", saved_override, had_override);
+    __test_restore_env("GLISP_HISTORY", saved_history, had_history);
+#if defined(_WIN32)
+    __test_restore_env("APPDATA", saved_appdata, had_appdata);
+#else
+    __test_restore_env("XDG_STATE_HOME", saved_state, had_state);
+    __test_restore_env("HOME", saved_home, had_home);
+#endif
+}
 
 static gl_value_t *eval_str(const char *src) {
     gl_parser_t parser = gl_make_parser(src, "");
@@ -3498,6 +3628,7 @@ int main(void) {
     test_cyclic_values();
     test_value_copy();
     test_singletons();
+    test_repl_history();
 
     gl_init_global_env();
     gl_load_stdlib();

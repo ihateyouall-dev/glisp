@@ -34,7 +34,7 @@ add_executable(${PROJECT_NAME} src/main.c)
 
 add_subdirectory(src)
 
-target_link_libraries(${PROJECT_NAME} PRIVATE ${GLISP_READLINE_TARGET} runtime)
+target_link_libraries(${PROJECT_NAME} PRIVATE ${GLISP_READLINE_TARGET} runtime repl_history)
 
 if(GLISP_ENABLE_TESTING)
   enable_testing()

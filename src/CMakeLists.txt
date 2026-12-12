@@ -4,6 +4,7 @@ add_library(hashmap INTERFACE)
 add_library(ast ast.c)
 add_library(parser parser.c)
 add_library(diagnostics diagnostics.c)
+add_library(repl_history repl_history.c)
 
 file(GLOB runtime_src CONFIGURE_DEPENDS "runtime/*.c")
 
@@ -15,6 +16,7 @@ target_include_directories(hashmap INTERFACE utils)
 target_include_directories(ast PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_include_directories(parser PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_include_directories(diagnostics PUBLIC ${PROJECT_SOURCE_DIR}/src)
+target_include_directories(repl_history PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_include_directories(runtime PUBLIC ${PROJECT_SOURCE_DIR}/src/runtime)
 
 target_link_libraries(lexer PUBLIC vector)

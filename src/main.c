@@ -4,6 +4,7 @@
  */
 
 #include "parser.h"
+#include "repl_history.h"
 #include "runtime/builtins.h"
 #include "runtime/callstack.h"
 #include "runtime/env.h"
@@ -126,6 +127,7 @@ static int __gl_eval_expression(const char *expr) {
 
 int main(int argc, char **argv) {
     int load_stdlib = 1;
+    int persist_history = 1;
     int eval_count = 0;
     const char *file_to_run = NULL;
     int script_arg_start = argc;
@@ -152,16 +154,22 @@ int main(int argc, char **argv) {
 
         if (strcmp(argv[i], "--no-stdlib") == 0) {
             load_stdlib = 0;
+        } else if (strcmp(argv[i], "--no-history") == 0) {
+            persist_history = 0;
         } else if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
             printf("Usage: %s [options] [file [args...]]\n\n", argv[0]);
             printf("Options:\n");
             printf("  --no-stdlib      Do not autoload standard library\n");
             printf("  -e, --eval EXPR  Evaluate an expression before FILE, or exit if no FILE\n");
+            printf("  --no-history     Do not load or save REPL history\n");
             printf("  -h, --help       Show this help message\n");
             printf("  -v, --version    Show version and exit\n");
             printf("  --               End option parsing; later values are not options\n\n");
             printf("Arguments after FILE are bound to *argv* as a list of strings.\n");
             printf("Without script arguments *argv* is nil; in the REPL it is nil.\n");
+            printf("\nEnvironment:\n");
+            printf("  GLISP_HISTORY=0      Disable REPL history persistence\n");
+            printf("  GLISP_HISTORY_FILE   Override the REPL history file path\n");
             free(eval_exprs);
             return 0;
         } else if (strcmp(argv[i], "-v") == 0 || strcmp(argv[i], "--version") == 0) {
@@ -252,6 +260,20 @@ int main(int argc, char **argv) {
 
     int interactive = __gl_stdin_is_interactive();
     int failed = 0;
+    char history_path[GL_REPL_HISTORY_PATH_MAX];
+
+    // History persistence is best effort: a missing, unreadable, or unwritable
+    // file must never stop the REPL. The file is loaded now and rewritten when
+    // the session ends.
+    persist_history = persist_history && gl_repl_history_is_enabled();
+    if (persist_history) {
+        if (gl_repl_history_resolve_path(history_path, sizeof history_path) != NULL) {
+            gl_repl_history_ensure_parent_dir(history_path);
+            read_history(history_path);
+        } else {
+            persist_history = 0;
+        }
+    }
 
     while (1) {
         char *buffer = NULL;
@@ -275,7 +297,10 @@ int main(int argc, char **argv) {
                 break;
             }
 
-            if (input[0] != '\0' && interactive) {
+            // Interactive line editing keeps its in-session history even when
+            // persistence is disabled; piped input is recorded only for the
+            // file, so a script-driven session can be replayed too.
+            if (input[0] != '\0' && (interactive || persist_history)) {
                 add_history(input);
             } else if (input[0] == '\0' && buffer != NULL) {
                 // An empty line abandons the unfinished form.
@@ -291,6 +316,9 @@ int main(int argc, char **argv) {
                 if (grown == NULL) {
                     free(input);
                     free(buffer);
+                    if (persist_history) {
+                        write_history(history_path);
+                    }
                     gl_call_stack_cleanup();
                     gl_destroy_memory_heap();
                     free(eval_exprs);
@@ -336,6 +364,9 @@ int main(int argc, char **argv) {
         gl_value_print(res);
 
         free(buffer);
+    }
+    if (persist_history) {
+        write_history(history_path);
     }
     gl_call_stack_cleanup();
     gl_destroy_memory_heap();

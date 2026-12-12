@@ -9,7 +9,7 @@ target_link_libraries(lexer_tests PRIVATE lexer)
 target_link_libraries(vector_tests PRIVATE vector)
 target_link_libraries(hashmap_tests PRIVATE hashmap)
 target_link_libraries(parser_tests PRIVATE parser)
-target_link_libraries(runtime_tests PRIVATE runtime)
+target_link_libraries(runtime_tests PRIVATE runtime repl_history)
 target_compile_definitions(runtime_tests
                            PRIVATE GLISP_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 target_link_libraries(ansi_tests PRIVATE vector)
