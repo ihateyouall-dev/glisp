@@ -211,6 +211,7 @@ void test_cyclic_values(void) {
     gl_value_t *vec = gl_value_make_vector();
     gl_gc_push_root(vec);
     gl_value_vector_push_back(gl_value_get_vector(vec), vec);
+    gl_gc_collect();
 
     char *text = capture_fprint(vec);
     TEST(text != NULL && strcmp(text, "{#<cycle>}") == 0,
@@ -238,6 +239,7 @@ void test_cyclic_values(void) {
     gl_gc_push_root(right);
     gl_value_vector_push_back(gl_value_get_vector(left), right);
     gl_value_vector_push_back(gl_value_get_vector(right), left);
+    gl_gc_collect();
     text = capture_fprint(left);
     TEST(text != NULL && strcmp(text, "{{#<cycle>}}") == 0, "a mutual cycle prints a marker");
     free(text);
@@ -253,6 +255,7 @@ void test_cyclic_values(void) {
     gl_gc_push_root(tail);
     gl_value_get_cons(head)->cdr = middle;
     gl_value_get_cons(middle)->cdr = tail;
+    gl_gc_collect();
     text = capture_fprint(head);
     TEST(text != NULL && strstr(text, "#<cycle>") != NULL, "a detached cons cycle prints a marker");
     free(text);
@@ -271,6 +274,7 @@ void test_cyclic_values(void) {
     gl_value_t *map = gl_value_make_hashmap();
     gl_gc_push_root(map);
     gl_value_hashmap_insert(gl_value_get_hashmap(map), "self", map);
+    gl_gc_collect();
     gl_value_t *map_copy = gl_value_copy(map);
     gl_gc_push_root(map_copy);
     TEST(*gl_value_hashmap_get(gl_value_get_hashmap(map_copy), "self") == map_copy,
@@ -364,6 +368,53 @@ void test_robustness(void) {
     TEST(levels == 80000 && gl_value_get_int(cur) == 0,
          "a deeply nested value survives a collection");
     gl_gc_roots_release(mark);
+}
+
+// Nested closures whose environments also form a parent chain: tracing used to
+// recurse once per environment parent, so 75000 links overflowed the C stack
+// during a collection.
+void test_deep_closure_chain(void) {
+    static const char *const previous = "__test_gc_closure_previous";
+
+    size_t mark = gl_gc_root_mark();
+    gl_value_t *closure = gl_value_make_function("base", NULL, NULL, gl_global_env);
+    gl_value_t *outer = gl_global_env;
+
+    for (size_t i = 0; i < 75000; ++i) {
+        gl_value_t *env = gl_value_make_env(gl_make_env(outer));
+        gl_env_bind_param((gl_env_t *)env->val, previous, closure);
+        closure = gl_value_make_function("wrap", NULL, NULL, env);
+        outer = env;
+    }
+
+    // Only the youngest closure is rooted; every older closure is reachable
+    // through the chain the collector has to trace.
+    gl_gc_push_root(closure);
+    gl_gc_collect();
+
+    size_t depth = 0;
+    gl_value_t *cur = closure;
+    while (cur != NULL && cur->type == GL_VAL_FUNCTION) {
+        gl_value_t *env = gl_value_get_function(cur)->closure;
+        if (env == NULL || env->type != GL_VAL_ENV) {
+            break;
+        }
+        gl_value_t *older = gl_env_get_var((gl_env_t *)env->val, previous);
+        if (older == NULL) {
+            break;
+        }
+        cur = older;
+        ++depth;
+    }
+    TEST(depth == 75000, "a chain of 75000 nested closures survives a forced collection");
+    TEST(cur != NULL && cur->type == GL_VAL_FUNCTION &&
+             strcmp(gl_value_get_function(cur)->name, "base") == 0,
+         "the oldest closure in the chain is still reachable");
+
+    // Dropping the only root frees the whole chain through the sweep, which
+    // must not overflow either.
+    gl_gc_roots_release(mark);
+    gl_gc_collect();
 }
 
 void test_audit_fixes(void) {
@@ -3318,6 +3369,7 @@ int main(void) {
     test_gc_stress_roots();
     test_audit_fixes();
     test_robustness();
+    test_deep_closure_chain();
     test_malformed_forms();
     test_reader_nesting_limit();
     test_param_lifetime();
