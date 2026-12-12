@@ -128,75 +128,104 @@ int main(int argc, char **argv) {
     int load_stdlib = 1;
     int eval_count = 0;
     const char *file_to_run = NULL;
+    int script_arg_start = argc;
+    int flags_done = 0;
+    const char **eval_exprs = malloc((size_t)argc * sizeof(*eval_exprs));
 
-    // Parse CLI flags; the first non-option argument is the script to run.
+    if (eval_exprs == NULL) {
+        fprintf(stderr, "Out of memory\n");
+        return 1;
+    }
+
+    // Parse CLI flags; the first non-option argument is the script to run, and
+    // every argument after it belongs to that script.
     for (int i = 1; i < argc; ++i) {
+        if (!flags_done && strcmp(argv[i], "--") == 0) {
+            flags_done = 1;
+            continue;
+        }
+        if (flags_done || argv[i][0] != '-') {
+            file_to_run = argv[i];
+            script_arg_start = i + 1;
+            break;
+        }
+
         if (strcmp(argv[i], "--no-stdlib") == 0) {
             load_stdlib = 0;
         } else if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
-            printf("Usage: %s [options] [file]\n\n", argv[0]);
+            printf("Usage: %s [options] [file [args...]]\n\n", argv[0]);
             printf("Options:\n");
             printf("  --no-stdlib      Do not autoload standard library\n");
-            printf("  -e, --eval EXPR  Evaluate an expression and exit; may be repeated\n");
+            printf("  -e, --eval EXPR  Evaluate an expression before FILE, or exit if no FILE\n");
             printf("  -h, --help       Show this help message\n");
             printf("  -v, --version    Show version and exit\n");
+            printf("  --               End option parsing; later values are not options\n\n");
+            printf("Arguments after FILE are bound to *argv* as a list of strings.\n");
+            printf("Without script arguments *argv* is nil; in the REPL it is nil.\n");
+            free(eval_exprs);
             return 0;
         } else if (strcmp(argv[i], "-v") == 0 || strcmp(argv[i], "--version") == 0) {
             printf("glisp %s\n", GLISP_VERSION);
+            free(eval_exprs);
             return 0;
         } else if (strcmp(argv[i], "-e") == 0 || strcmp(argv[i], "--eval") == 0) {
             if (i + 1 >= argc) {
                 fprintf(stderr, "Option %s requires an expression\n", argv[i]);
+                free(eval_exprs);
                 return 1;
             }
-            ++eval_count;
-            ++i;
-        } else if (argv[i][0] == '-') {
-            fprintf(stderr, "Unknown option: %s\n", argv[i]);
-            return 1;
+            eval_exprs[eval_count++] = argv[++i];
         } else {
-            if (!file_to_run) {
-                file_to_run = argv[i];
-            } else {
-                fprintf(stderr, "Unexpected argument: %s\n", argv[i]);
-                return 1;
+            fprintf(stderr, "Unknown option: %s\n", argv[i]);
+            free(eval_exprs);
+            return 1;
+        }
+    }
+
+    // A `--` after the script path is the end-of-options marker too, so drop it
+    // and let the value after it reach the script even when it starts with '-'.
+    if (!flags_done) {
+        for (int i = script_arg_start; i < argc; ++i) {
+            if (strcmp(argv[i], "--") == 0) {
+                for (int j = i; j < argc - 1; ++j) {
+                    argv[j] = argv[j + 1];
+                }
+                --argc;
+                break;
             }
         }
     }
 
-    if (eval_count > 0 && file_to_run) {
-        fprintf(stderr, "Cannot combine -e with a script file '%s'\n", file_to_run);
-        return 1;
-    }
-
     // Build the runtime and, unless disabled, evaluate the standard library.
     gl_init_global_env();
+    gl_set_argv(argc - script_arg_start, argv + script_arg_start);
 
     if (load_stdlib && gl_load_stdlib() != 0) {
         // A missing or broken standard library would make the rest of the
         // session fail in confusing ways, so it aborts the run.
         gl_call_stack_cleanup();
         gl_destroy_memory_heap();
+        free(eval_exprs);
         return 1;
     }
 
-    // Eval mode: evaluate each -e expression in order and exit.
-    // Evaluating expressions if given
+    // Eval mode: evaluate each -e expression in order, then run the file if
+    // one follows. Without a file this exits after the expressions.
     if (eval_count > 0) {
         int status = 0;
 
-        for (int i = 1; i < argc; ++i) {
-            if (strcmp(argv[i], "-e") != 0 && strcmp(argv[i], "--eval") != 0) {
-                continue;
-            }
-            if (__gl_eval_expression(argv[++i]) != 0) {
+        for (int i = 0; i < eval_count; ++i) {
+            if (__gl_eval_expression(eval_exprs[i]) != 0) {
                 status = 1;
             }
         }
 
-        gl_call_stack_cleanup();
-        gl_destroy_memory_heap();
-        return status;
+        if (status != 0 || file_to_run == NULL) {
+            gl_call_stack_cleanup();
+            gl_destroy_memory_heap();
+            free(eval_exprs);
+            return status;
+        }
     }
 
     // Batch mode: evaluate the given file and exit.
@@ -207,11 +236,13 @@ int main(int argc, char **argv) {
             fprintf(stderr, "Cannot load file '%s'\n", file_to_run);
             gl_call_stack_cleanup();
             gl_destroy_memory_heap();
+            free(eval_exprs);
             return 1;
         }
 
         gl_call_stack_cleanup();
         gl_destroy_memory_heap();
+        free(eval_exprs);
         return 0;
     }
 
@@ -262,6 +293,7 @@ int main(int argc, char **argv) {
                     free(buffer);
                     gl_call_stack_cleanup();
                     gl_destroy_memory_heap();
+                    free(eval_exprs);
                     return 1;
                 }
                 buffer = grown;
@@ -307,5 +339,6 @@ int main(int argc, char **argv) {
     }
     gl_call_stack_cleanup();
     gl_destroy_memory_heap();
+    free(eval_exprs);
     return failed ? 1 : 0;
 }

@@ -136,8 +136,8 @@ does not overwrite an existing binding.
 ```
 
 Defines an immutable global constant. Re-defining an existing constant with an
-equal value is allowed. Built-in constants (`t`, `nil`, `else`, typeids) are
-protected.
+equal value is allowed. Built-in constants (`t`, `nil`, `else`, typeids,
+`*argv*`) are protected.
 
 ### `quote`
 

@@ -176,6 +176,9 @@ costs a single allocation.
   special forms, and constants.
 - `gl_init_global_env()` wraps the global frame in a `GL_VAL_ENV` and stores it
   in `gl_global_env`.
+- `gl_set_argv(count, args)` binds the global constant `*argv*` to a list of
+  strings; a zero count binds `nil`. The CLI calls it with the arguments that
+  follow the script path.
 - `gl_env_set_var` / `gl_env_set_fun` / `gl_env_set_const` insert bindings.
 - `gl_env_bind_param` binds a call parameter. The name is borrowed from the
   function's parameter list, and `gl_env_set_param_owner` records the function

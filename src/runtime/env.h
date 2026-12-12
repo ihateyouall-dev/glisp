@@ -56,6 +56,13 @@ gl_env_t *gl_make_global_env(void);
 /** Creates the global frame and stores it in gl_global_env. */
 void gl_init_global_env(void);
 
+/**
+ * Binds the global constant *argv* to a list of @p count strings from @p args.
+ * A count of 0 binds nil. Replaces a previous binding, which lets the CLI set
+ * the script arguments after the global frame already holds the empty default.
+ */
+void gl_set_argv(int count, char **args);
+
 /** Frees a frame and its hash tables (bound values are GC-owned). */
 void gl_env_destroy(gl_env_t *env);
 

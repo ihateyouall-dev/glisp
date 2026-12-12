@@ -18,6 +18,22 @@ evaluated in order; the value of a file is the value of its last expression.
 - Only line comments exist. There is no block-comment syntax.
 - Symbols are case-sensitive.
 
+## Script arguments
+
+```sh
+glisp script.lisp a b c
+```
+
+Every argument after the file name is bound to the global constant `*argv*` as
+a list of strings, so the example binds `("a" "b" "c")`. A file without extra
+arguments gets `nil`, and the REPL always has `nil`.
+
+`-e`/`--eval` expressions run before the file and may be repeated. They see the
+same `*argv*` as the file; with no file they run with `nil` and the interpreter
+exits afterwards. A `--` ends option parsing and is not part of `*argv*`, so
+`glisp script.lisp -- -v` binds `*argv*` to `("-v")`. Flags are parsed only
+before the file; arguments after it always belong to the script.
+
 ## Reader syntax
 
 | Form | Meaning |

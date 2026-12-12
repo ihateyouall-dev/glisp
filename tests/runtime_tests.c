@@ -3469,6 +3469,27 @@ void test_large_literals(void) {
     TEST(nested != NULL && gl_value_get_int(nested) == 3, "quoted list of collections converts");
 }
 
+static void test_cli_argv(void) {
+    gl_value_t *initial = eval_str("*argv*");
+    TEST(initial != NULL && initial->type == GL_VAL_NIL, "argv is nil without script arguments");
+
+    char *args[] = {"alpha", "beta"};
+    gl_set_argv(2, args);
+    TEST(gl_value_get_int(eval_str("(len *argv*)")) == 2, "argv list length");
+    gl_value_t *first = eval_str("(car *argv*)");
+    gl_value_t *second = eval_str("(car (cdr *argv*))");
+    TEST(first != NULL && first->type == GL_VAL_STRING &&
+             strcmp(gl_value_get_string(first), "alpha") == 0,
+         "argv first argument");
+    TEST(second != NULL && second->type == GL_VAL_STRING &&
+             strcmp(gl_value_get_string(second), "beta") == 0,
+         "argv second argument");
+
+    gl_set_argv(0, NULL);
+    gl_value_t *empty = eval_str("*argv*");
+    TEST(empty != NULL && empty->type == GL_VAL_NIL, "empty argv is nil");
+}
+
 int main(void) {
 #ifdef GLISP_SOURCE_DIR
     gl_test_chdir(GLISP_SOURCE_DIR);
@@ -3557,6 +3578,7 @@ int main(void) {
     test_reader_nesting_limit();
     test_param_lifetime();
     test_file_name_owned();
+    test_cli_argv();
 
     gl_destroy_memory_heap();
     return test_status;
