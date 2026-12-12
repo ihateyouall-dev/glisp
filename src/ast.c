@@ -7,6 +7,7 @@
 
 #include "utils/alloc.h"
 #include "utils/ansi.h"
+#include "utils/hashmap.h"
 #include "utils/location.h"
 
 #include <assert.h>
@@ -34,6 +35,7 @@ static gl_ast_node_t *__gl_ast_alloc(void) {
     gl_ast_node_t *res = gl_xmalloc(sizeof(gl_ast_node_t));
     res->macro_expansion = NULL;
     res->macro_expansion_for = NULL;
+    res->symbol_hash = 0;
     return res;
 }
 
@@ -138,8 +140,18 @@ gl_ast_node_t *gl_ast_make_symbol(const char *sym, gl_location_t location) {
     gl_ast_node_t *res = __gl_ast_alloc();
     res->type = GL_AST_SYMBOL;
     res->value.symbol = gl_xstrdup(sym);
+    res->symbol_hash = gl_hash_str(res->value.symbol);
     res->location = location;
     return res;
+}
+
+// Symbol hashes are cached on the node: a symbol is looked up on every
+// evaluation, while its name never changes.
+uint64_t gl_ast_symbol_hash(gl_ast_node_t *node) {
+    if (node->symbol_hash == 0) {
+        node->symbol_hash = gl_hash_str(node->value.symbol);
+    }
+    return node->symbol_hash;
 }
 
 gl_ast_node_t *gl_ast_make_cons(gl_ast_node_t *car, gl_ast_node_t *cdr, gl_location_t location) {
@@ -220,6 +232,7 @@ gl_ast_node_t *gl_ast_copy(gl_ast_node_t *node) {
 
     res->type = node->type;
     res->location = node->location;
+    res->symbol_hash = node->symbol_hash;
 
     switch (node->type) {
     case GL_AST_INT:

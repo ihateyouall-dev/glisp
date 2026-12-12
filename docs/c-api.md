@@ -235,6 +235,8 @@ environment and producing stack traces.
   value, or `NULL` when the unit is empty or a form fails.
 - `gl_eval_args(args)` evaluates a list of argument AST nodes into a
   `gl_function_args_t`. It pushes each evaluated value as a temporary GC root.
+  Small calls come from a reusable frame pool, so the array must be freed with
+  `gl_eval_args_release`, never with `free`.
 - `gl_call_function(loc, callable, argv)` invokes a callable with an existing
   argument array. It rejects macro values.
 - `gl_macro_expand_value(form, loc, did_expand)` expands one macro call in a

@@ -35,6 +35,14 @@ gl_value_t *gl_parse_and_eval(gl_parser_t *restrict parser);
  */
 gl_function_args_t *gl_eval_args(gl_ast_node_t *args);
 
+/**
+ * Releases an argument array returned by gl_eval_args.
+ *
+ * Small calls come from a reusable frame pool, so the caller must not free the
+ * array itself: this releases either the pooled frame or the heap fallback.
+ */
+void gl_eval_args_release(gl_function_args_t *argv);
+
 /** Invokes a builtin or function with an existing argument array. */
 gl_value_t *gl_call_function(gl_location_t loc, gl_value_t *func_val, gl_function_args_t *argv);
 

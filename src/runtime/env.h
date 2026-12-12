@@ -85,6 +85,9 @@ void gl_env_set_param_owner(gl_env_t *env, gl_value_t *owner);
 /** Returns non-zero when @p sym is bound in @p env itself, ignoring parents. */
 int gl_env_has_local_var(gl_env_t *env, const char *sym);
 
+/** Hashed variant of gl_env_has_local_var(). */
+int gl_env_has_local_var_hashed(gl_env_t *env, const char *sym, uint64_t hash);
+
 /** Inserts or replaces a function binding; asserts the value is callable. */
 void gl_env_set_fun(gl_env_t *env, const char *sym, gl_value_t *val);
 
@@ -94,11 +97,23 @@ void gl_env_set_const(gl_env_t *env, const char *sym, gl_value_t *val);
 /** Returns non-zero when @p sym is a constant in @p env or any parent. */
 int gl_env_is_const(gl_env_t *env, const char *sym);
 
+/** Hashed variant of gl_env_is_const(). */
+int gl_env_is_const_hashed(gl_env_t *env, const char *sym, uint64_t hash);
+
 /** Looks up a variable, walking parent frames; returns NULL when unbound. */
 gl_value_t *gl_env_get_var(gl_env_t *env, const char *sym);
 
+/**
+ * Like gl_env_get_var(), but probes the tables with an already computed
+ * FNV-1a hash of @p sym instead of hashing the name again on every frame.
+ */
+gl_value_t *gl_env_get_var_hashed(gl_env_t *env, const char *sym, uint64_t hash);
+
 /** Looks up a function, walking parent frames; returns NULL when unbound. */
 gl_value_t *gl_env_get_fun(gl_env_t *env, const char *sym);
+
+/** Hashed variant of gl_env_get_fun(). */
+gl_value_t *gl_env_get_fun_hashed(gl_env_t *env, const char *sym, uint64_t hash);
 
 /**
  * Resolves a callable name using the nearest lexical binding.
@@ -108,6 +123,9 @@ gl_value_t *gl_env_get_fun(gl_env_t *env, const char *sym);
  * function of the same name.
  */
 gl_value_t *gl_env_get_callable(gl_env_t *env, const char *sym);
+
+/** Hashed variant of gl_env_get_callable(). */
+gl_value_t *gl_env_get_callable_hashed(gl_env_t *env, const char *sym, uint64_t hash);
 
 /**
  * Returns the bound name closest to @p sym in the function and variable tables
