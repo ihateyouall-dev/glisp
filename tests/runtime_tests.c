@@ -1674,7 +1674,7 @@ void test_std_predicates(void) {
     TEST(gl_value_get_bool(eval_str("(number? 123456789012345678901234567890)")) == 1,
          "number? of a bignum");
 
-    // The native predicates must answer for every value kind, not only the
+    // The predicates must answer for every value kind, not only the
     // common case, so this matrix sweeps each predicate over one value of every
     // kind. The masks say which kinds a predicate must accept.
     enum {
