@@ -2145,7 +2145,7 @@ void test_std_strings(void) {
          "string-whitespace? tab");
     TEST(gl_value_get_bool(eval_str("(string-whitespace? \"\\n\")")) == 1,
          "string-whitespace? newline");
-    TEST(gl_value_get_bool(eval_str("(string-whitespace? \"\\n\")")) == 1,
+    TEST(gl_value_get_bool(eval_str("(string-whitespace? \"\\r\")")) == 1,
          "string-whitespace? carriage return");
     TEST(gl_value_get_bool(eval_str("(string-whitespace? \"x\")")) == 0,
          "string-whitespace? letter");
@@ -2181,7 +2181,7 @@ void test_std_strings(void) {
          "string-lines first line");
     TEST(gl_value_get_int(eval_str("(len (string-lines \"a\\nb\\n\"))")) == 3 - 1,
          "string-lines drops one trailing empty line");
-    TEST(gl_value_get_int(eval_str("(len (string-lines \"a\\n\\nb\\n\\n\"))")) == 2,
+    TEST(gl_value_get_int(eval_str("(len (string-lines \"a\\r\\nb\\r\\n\"))")) == 2,
          "string-lines accepts carriage returns");
     TEST(eval_str("(string-lines \"\")")->type == GL_VAL_NIL, "string-lines of an empty string");
     TEST(gl_value_get_int(eval_str("(len (string-lines \"single\"))")) == 1,
