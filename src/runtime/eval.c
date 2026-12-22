@@ -447,6 +447,29 @@ static gl_value_t *__gl_eval_leading_forms(gl_ast_node_t *body, gl_ast_node_t **
     return res;
 }
 
+// Returns whether LIST is an acyclic list terminated by nil.
+static int __gl_tail_list_is_proper(gl_ast_node_t *list) {
+    gl_ast_node_t *slow = list;
+    gl_ast_node_t *fast = list;
+
+    while (fast != NULL && fast->type == GL_AST_CONS) {
+        fast = fast->value.cons.cdr;
+        if (fast == NULL || fast->type != GL_AST_CONS) {
+            break;
+        }
+        fast = fast->value.cons.cdr;
+        slow = slow->value.cons.cdr;
+        if (slow == fast) {
+            return 0;
+        }
+    }
+
+    while (list != NULL && list->type == GL_AST_CONS) {
+        list = list->value.cons.cdr;
+    }
+    return list != NULL && list->type == GL_AST_NIL;
+}
+
 // Returns the expansion of the macro call HEAD. A macro call is the same source
 // form every time it runs, so the expansion is cached on the call node and only
 // recomputed when a different macro value answers to the name. A stale entry
@@ -493,6 +516,10 @@ static gl_value_t *__gl_eval_tail_impl(gl_ast_node_t *node, size_t *chain) {
             if (callee != NULL && callee->type == GL_VAL_SPFORM) {
                 gl_special_form_t spform = callee->val;
                 if (spform == gl_specform_if) {
+                    if (body != NULL && body->type == GL_AST_CONS &&
+                        !__gl_tail_list_is_proper(body)) {
+                        return spform((gl_env_t *)env->val, body);
+                    }
                     if (body == NULL || body->type != GL_AST_CONS) {
                         return gl_specform_if((gl_env_t *)env->val, body);
                     }
@@ -522,6 +549,10 @@ static gl_value_t *__gl_eval_tail_impl(gl_ast_node_t *node, size_t *chain) {
                 }
 
                 if (spform == gl_specform_progn) {
+                    if (body != NULL && body->type != GL_AST_NIL &&
+                        !__gl_tail_list_is_proper(body)) {
+                        return spform((gl_env_t *)env->val, body);
+                    }
                     if (body == NULL || body->type == GL_AST_NIL) {
                         return gl_value_make_nil();
                     }
