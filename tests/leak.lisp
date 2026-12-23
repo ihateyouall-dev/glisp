@@ -73,3 +73,12 @@
 
 (pragma gc-collect)
 (pragma gc-collect)
+
+(defun cache-gc-call () (cache-gc-macro))
+(set cache-i 0)
+(while (< cache-i 200)
+  (defmacro cache-gc-macro () cache-i)
+  (assert (= (cache-gc-call) cache-i))
+  (defun cache-gc-macro () nil)
+  (pragma gc-collect)
+  (set cache-i (+ cache-i 1)))

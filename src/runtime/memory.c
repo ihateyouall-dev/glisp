@@ -71,6 +71,7 @@ void gl_register_value(gl_value_t *val) {
     }
 
     val->gc_marked = 0;
+    val->shareable = 0;
 
     val->next_in_heap = gl_memory_heap->head;
 

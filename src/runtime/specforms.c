@@ -1554,6 +1554,8 @@ GL_SPECIAL_FORM(add_to_list) {
                 } else {
                     gl_value_cons_t *tail_cons = tail->val;
                     tail_cons->cdr = cell;
+                    // The flag was computed for a nil tail.
+                    tail->shareable = 0;
                     tail = cell;
                 }
                 curr = cons->cdr;
@@ -1564,11 +1566,13 @@ GL_SPECIAL_FORM(add_to_list) {
             } else {
                 gl_value_cons_t *tail_cons = tail->val;
                 tail_cons->cdr = elem_cell;
+                tail->shareable = 0;
             }
             // An improper tail is data, not a terminator to drop: it stays
             // attached after the appended element.
             if (curr != NULL && curr->type != GL_VAL_NIL) {
                 ((gl_value_cons_t *)elem_cell->val)->cdr = curr;
+                elem_cell->shareable = 0;
             }
             new_list = head;
         }

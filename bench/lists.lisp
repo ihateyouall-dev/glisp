@@ -1,8 +1,7 @@
 ;;; lists.lisp - building and walking lists.
 ;;;
-;;; Each recursive step passes the accumulated list, which a function binds to a
-;;; copy, so this is the quadratic case by design: it measures the copy, not the
-;;; cons.
+;;; Each recursive step passes the accumulated list. A list of numbers is shared
+;;; with the callee, so the cost has to stay linear in the list length.
 
 (defun build (n acc)
   (if (= n 0)

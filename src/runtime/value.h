@@ -48,6 +48,7 @@ typedef struct gl_value_t {
     gl_value_type_t type;            /**< Active value kind. */
     void *val;                       /**< Payload; meaning depends on @ref type. */
     int gc_marked;                   /**< Mark bit used by the collector. */
+    int shareable;                   /**< Non-zero for a cons that holds no mutable value. */
     struct gl_value_t *next_in_heap; /**< Intrusive heap list link. */
 } gl_value_t;
 
@@ -86,6 +87,9 @@ gl_value_t *gl_value_make_cons(gl_ast_cons_t cons);
 gl_value_t *gl_value_from_ast(gl_ast_node_t *node);
 
 gl_value_t *gl_value_make_cons_raw(gl_value_t *car, gl_value_t *cdr);
+
+/** Returns non-zero when a call can bind @p val itself instead of a copy. */
+int gl_value_is_shareable(gl_value_t *val);
 
 gl_value_t *gl_value_make_string(const char *str);
 
@@ -170,6 +174,7 @@ typedef struct {
     size_t min_args;              /**< Minimum accepted argument count. */
     size_t max_args;              /**< Maximum accepted argument count (ignored with &rest). */
     int has_rest;                 /**< Non-zero when the function has &rest. */
+    uint64_t identity;            /**< Process-wide identity, never an allocator address. */
 } gl_function_t;
 
 gl_value_t *gl_value_make_function(const char *name, gl_ast_node_t *tree,
