@@ -1,0 +1,83 @@
+#pragma once
+
+/**
+ * @file bytecode.h
+ * @brief Bytecode chunk format compiled from GLisp functions for the VM.
+ */
+
+#include "ast.h"
+#include "utils/location.h"
+#include "utils/vector.h"
+#include "value.h"
+
+#include <stddef.h>
+#include <stdint.h>
+
+/**
+ * Opcodes for the bytecode VM. An instruction is one opcode byte followed by
+ * its operand bytes, big-endian where an operand spans more than one byte.
+ */
+typedef enum {
+    GL_OP_CONST,         /**< u16 constant index. Pushes constants[index]. */
+    GL_OP_NIL,           /**< No operand. Pushes nil. */
+    GL_OP_POP,           /**< No operand. Pops and discards the top value. */
+    GL_OP_GET_LOCAL,     /**< u16 slot. Pushes slots[slot]. */
+    GL_OP_SET_LOCAL,     /**< u16 slot. Stores the top value into slots[slot]; does not pop. */
+    GL_OP_GET_GLOBAL,    /**< u16 constant index of a symbol. Pushes its resolved value. */
+    GL_OP_JUMP,          /**< u16 absolute target offset. Unconditional jump. */
+    GL_OP_JUMP_IF_FALSE, /**< u16 absolute target offset. Pops the top value, jumps if falsy. */
+    GL_OP_CALL,          /**< u8 argument count. Pops callee and arguments, pushes the result. */
+    GL_OP_RETURN,        /**< No operand. Pops the top value and returns it from the frame. */
+    GL_OP_EVAL_AST,      /**< u16 index into ast_nodes. Pushes gl_eval() of that node. */
+} gl_op_t;
+
+VECTOR_DECLARE(uint8_t, gl_chunk_code)
+VECTOR_DECLARE(gl_ast_node_t *, gl_chunk_ast_nodes)
+
+/** One run of instructions sharing the same source location, in code order. */
+typedef struct {
+    size_t start_offset;    /**< Byte offset of the run's first instruction. */
+    gl_location_t location; /**< Location shared by the whole run. */
+} gl_chunk_line_run_t;
+
+VECTOR_DECLARE(gl_chunk_line_run_t, gl_chunk_line_runs)
+
+/**
+ * A compiled function body: instruction bytes, the constants and AST
+ * fallback nodes they index into, and a run-length location table for
+ * diagnostics. AST nodes referenced by GL_OP_EVAL_AST are borrowed from the
+ * tree the function was compiled from and outlive the chunk.
+ */
+typedef struct {
+    gl_chunk_code_t code;
+    gl_value_vector_t constants;
+    gl_chunk_ast_nodes_t ast_nodes;
+    gl_chunk_line_runs_t lines;
+} gl_chunk_t;
+
+void gl_chunk_init(gl_chunk_t *chunk);
+void gl_chunk_destroy(gl_chunk_t *chunk);
+
+/** Appends a constant and returns its index. */
+size_t gl_chunk_add_constant(gl_chunk_t *chunk, gl_value_t *val);
+
+/** Appends a borrowed AST fallback node and returns its index. */
+size_t gl_chunk_add_ast_node(gl_chunk_t *chunk, gl_ast_node_t *node);
+
+/** Emits an opcode with no operand at @p loc. Returns the instruction's offset. */
+size_t gl_chunk_write_op(gl_chunk_t *chunk, gl_op_t op, gl_location_t loc);
+
+/** Emits an opcode followed by a u16 operand. Returns the operand's byte offset. */
+size_t gl_chunk_write_u16(gl_chunk_t *chunk, gl_op_t op, uint16_t operand, gl_location_t loc);
+
+/** Emits an opcode followed by a u8 operand. Returns the instruction's offset. */
+size_t gl_chunk_write_u8(gl_chunk_t *chunk, gl_op_t op, uint8_t operand, gl_location_t loc);
+
+/** Overwrites the u16 operand at @p operand_offset, for back-patching jumps. */
+void gl_chunk_patch_u16(gl_chunk_t *chunk, size_t operand_offset, uint16_t value);
+
+uint8_t gl_chunk_read_u8(gl_chunk_t *chunk, size_t offset);
+uint16_t gl_chunk_read_u16(gl_chunk_t *chunk, size_t offset);
+
+/** Returns the location of the run covering @p offset. The chunk must be non-empty. */
+gl_location_t gl_chunk_location_at(gl_chunk_t *chunk, size_t offset);
