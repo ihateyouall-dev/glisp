@@ -1,0 +1,162 @@
+/**
+ * @file vm.c
+ * @brief Stack-based bytecode interpreter.
+ */
+
+#include "vm.h"
+
+#include "callstack.h"
+#include "diagnostics.h"
+#include "env.h"
+#include "eval.h"
+#include "utils/alloc.h"
+
+#include <stdio.h>
+
+VECTOR_DEFINE(gl_vm_frame_t, gl_vm_frames)
+
+gl_vm_t *gl_active_vm = NULL;
+
+// Variables resolve as a value first, then a function, matching __gl_eval_symbol.
+static gl_value_t *__gl_vm_resolve_global(gl_value_t *env, gl_value_t *sym_val, gl_location_t loc) {
+    char *name = gl_value_get_symbol(sym_val);
+    gl_value_t *res = gl_env_get_var((gl_env_t *)env->val, name);
+    if (res == NULL) {
+        res = gl_env_get_fun((gl_env_t *)env->val, name);
+    }
+    if (res == NULL) {
+        char buf[1024];
+        snprintf(buf, sizeof(buf), "undefined variable '%s'", name);
+        gl_diagnostic_report_error(gl_make_error(GL_SYMBOL_ERROR, GL_ERROR, loc, buf));
+    }
+    return res;
+}
+
+// Runs the top frame of VM to its GL_OP_RETURN. Returns NULL on error.
+static gl_value_t *__gl_vm_dispatch(gl_vm_t *vm) {
+    gl_vm_frame_t *frame = gl_vm_frames_at(&vm->frames, vm->frames.size - 1);
+    gl_chunk_t *chunk = frame->chunk;
+
+    while (1) {
+        size_t instr_offset = frame->ip;
+        uint8_t op = gl_chunk_read_u8(chunk, frame->ip++);
+        gl_location_t loc = gl_chunk_location_at(chunk, instr_offset);
+
+        switch ((gl_op_t)op) {
+        case GL_OP_CONST: {
+            uint16_t idx = gl_chunk_read_u16(chunk, frame->ip);
+            frame->ip += 2;
+            gl_value_vector_push_back(&vm->stack, *gl_value_vector_at(&chunk->constants, idx));
+            break;
+        }
+        case GL_OP_NIL:
+            gl_value_vector_push_back(&vm->stack, gl_value_make_nil());
+            break;
+        case GL_OP_POP:
+            gl_value_vector_pop_back(&vm->stack);
+            break;
+        case GL_OP_GET_LOCAL: {
+            uint16_t slot = gl_chunk_read_u16(chunk, frame->ip);
+            frame->ip += 2;
+            gl_value_vector_push_back(&vm->stack,
+                                      *gl_value_vector_at(&vm->stack, frame->base + slot));
+            break;
+        }
+        case GL_OP_SET_LOCAL: {
+            uint16_t slot = gl_chunk_read_u16(chunk, frame->ip);
+            frame->ip += 2;
+            gl_value_t *top = *gl_value_vector_at(&vm->stack, vm->stack.size - 1);
+            *gl_value_vector_at(&vm->stack, frame->base + slot) = top;
+            break;
+        }
+        case GL_OP_GET_GLOBAL: {
+            uint16_t idx = gl_chunk_read_u16(chunk, frame->ip);
+            frame->ip += 2;
+            gl_value_t *sym_val = *gl_value_vector_at(&chunk->constants, idx);
+            gl_value_t *res = __gl_vm_resolve_global(frame->env, sym_val, loc);
+            if (res == NULL) {
+                return NULL;
+            }
+            gl_value_vector_push_back(&vm->stack, res);
+            break;
+        }
+        case GL_OP_JUMP:
+            frame->ip = gl_chunk_read_u16(chunk, frame->ip);
+            break;
+        case GL_OP_JUMP_IF_FALSE: {
+            uint16_t target = gl_chunk_read_u16(chunk, frame->ip);
+            frame->ip += 2;
+            gl_value_t *cond = gl_value_vector_pop_back(&vm->stack);
+            if (gl_value_get_bool(cond) == 0) {
+                frame->ip = target;
+            }
+            break;
+        }
+        case GL_OP_CALL: {
+            uint8_t argc = gl_chunk_read_u8(chunk, frame->ip);
+            frame->ip += 1;
+
+            gl_function_args_t argv;
+            gl_function_args_init(&argv, argc, gl_function_arg_free);
+            for (size_t i = 0; i < argc; ++i) {
+                gl_value_t *val = gl_value_vector_pop_back(&vm->stack);
+                gl_function_arg_t *arg = gl_xmalloc(sizeof(gl_function_arg_t));
+                arg->val = val;
+                arg->location = loc;
+                argv.data[argc - 1 - i] = arg;
+            }
+            gl_value_t *callee = gl_value_vector_pop_back(&vm->stack);
+
+            gl_value_t *res = gl_call_function(loc, callee, &argv);
+            gl_function_args_destroy(&argv);
+            if (res == NULL) {
+                return NULL;
+            }
+            gl_value_vector_push_back(&vm->stack, res);
+            break;
+        }
+        case GL_OP_RETURN:
+            return gl_value_vector_pop_back(&vm->stack);
+        case GL_OP_EVAL_AST: {
+            uint16_t idx = gl_chunk_read_u16(chunk, frame->ip);
+            frame->ip += 2;
+            gl_ast_node_t *node = *gl_chunk_ast_nodes_at(&chunk->ast_nodes, idx);
+            gl_call_stack_push_env(frame->env, NULL, NULL);
+            gl_value_t *res = gl_eval(node);
+            gl_call_stack_pop_env();
+            if (res == NULL) {
+                return NULL;
+            }
+            gl_value_vector_push_back(&vm->stack, res);
+            break;
+        }
+        }
+    }
+}
+
+gl_value_t *gl_vm_run(gl_chunk_t *chunk, gl_value_t *env, gl_value_vector_t *initial_locals) {
+    gl_vm_t vm;
+    gl_value_vector_init(&vm.stack, NULL);
+    gl_vm_frames_init(&vm.frames, NULL);
+
+    if (initial_locals != NULL) {
+        for (size_t i = 0; i < initial_locals->size; ++i) {
+            gl_value_vector_push_back(&vm.stack, *gl_value_vector_at(initial_locals, i));
+        }
+    }
+
+    gl_vm_frames_push_back(&vm.frames,
+                           (gl_vm_frame_t){.chunk = chunk, .ip = 0, .base = 0, .env = env});
+
+    gl_vm_t *prev_active = gl_active_vm;
+    gl_active_vm = &vm;
+
+    gl_value_t *res = __gl_vm_dispatch(&vm);
+
+    gl_active_vm = prev_active;
+
+    gl_vm_frames_destroy(&vm.frames);
+    gl_value_vector_destroy(&vm.stack);
+
+    return res;
+}
