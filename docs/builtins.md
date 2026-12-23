@@ -23,7 +23,8 @@ in `std/core.lisp`; they are not available with `--no-stdlib`.
 ```
 
 Evaluates `test`; evaluates `consequent` when it is true, otherwise evaluates the
-alternate expressions in order. With no alternate the result is `nil`.
+alternate expressions in order. The argument list must be proper. With no
+alternate the result is `nil`.
 
 ```lisp
 (if (> 3 2) "yes" "no") ; => "yes"
@@ -53,7 +54,8 @@ of each element. Returns `nil`.
 (progn expr ...)
 ```
 
-Evaluates the expressions in order and returns the last value.
+Evaluates the expressions in order and returns the last value. The argument list
+must be proper.
 
 ### `let` / `let*`
 

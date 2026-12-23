@@ -575,6 +575,10 @@ void test_audit_fixes(void) {
     TEST(eval_str("(for)") == NULL, "for without a spec is an error");
     TEST(eval_str("(set late 1 2)") == NULL, "set rejects extra arguments");
     TEST(eval_str("(progn 1 . 2)") == NULL, "progn rejects an improper argument list");
+    eval_str("(defun improper-tail-if () (if t . 5))");
+    TEST(eval_str("(improper-tail-if)") == NULL, "tail if rejects an improper argument list");
+    eval_str("(defun improper-tail-progn () (progn 1 . 2))");
+    TEST(eval_str("(improper-tail-progn)") == NULL, "tail progn rejects an improper argument list");
     TEST(eval_str("(defun improper-defun () . 5)") == NULL,
          "defun rejects an improper argument list");
     TEST(eval_str("(defmacro improper-macro () . 5)") == NULL,
