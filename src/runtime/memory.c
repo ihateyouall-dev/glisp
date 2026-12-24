@@ -8,6 +8,7 @@
 #include "callstack.h"
 #include "env.h"
 #include "value.h"
+#include "vm.h"
 
 #include <limits.h>
 #include <stddef.h>
@@ -277,6 +278,22 @@ void gl_gc_collect(void) {
 
     for (size_t i = 0; i < gl_temp_roots.size; ++i) {
         __gl_trace_value(&stack, gl_temp_roots.data[i]);
+    }
+
+    // The VM's operand stack holds live locals and call results; its frames'
+    // chunks hold constants that have not been pushed yet but still must
+    // survive, plus the environment used to resolve globals.
+    if (gl_active_vm != NULL) {
+        for (size_t i = 0; i < gl_active_vm->stack.size; ++i) {
+            __gl_trace_value(&stack, *gl_value_vector_at(&gl_active_vm->stack, i));
+        }
+        for (size_t i = 0; i < gl_active_vm->frames.size; ++i) {
+            gl_vm_frame_t *frame = gl_vm_frames_at(&gl_active_vm->frames, i);
+            for (size_t j = 0; j < frame->chunk->constants.size; ++j) {
+                __gl_trace_value(&stack, *gl_value_vector_at(&frame->chunk->constants, j));
+            }
+            __gl_trace_value(&stack, frame->env);
+        }
     }
 
     __gl_mark_drain(&stack);
