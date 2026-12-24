@@ -149,8 +149,7 @@ static void __gl_compile_set(gl_compiler_t *c, gl_ast_node_t *node) {
     }
     gl_ast_node_t *var = args->value.cons.car;
     gl_ast_node_t *rest = args->value.cons.cdr;
-    if (var == NULL || var->type != GL_AST_SYMBOL || rest == NULL ||
-        rest->type != GL_AST_CONS) {
+    if (var == NULL || var->type != GL_AST_SYMBOL || rest == NULL || rest->type != GL_AST_CONS) {
         __gl_compile_fallback(c, node);
         return;
     }
