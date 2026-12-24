@@ -6,6 +6,7 @@
 #include "compiler.h"
 
 #include "env.h"
+#include "eval.h"
 #include "utils/alloc.h"
 
 #include <string.h>
@@ -172,9 +173,20 @@ static void __gl_compile_form(gl_compiler_t *c, gl_ast_node_t *node) {
 
         gl_value_t *global = gl_env_get_callable_hashed((gl_env_t *)c->env->val, head->value.symbol,
                                                         gl_ast_symbol_hash(head));
-        int is_special =
-            global != NULL && (global->type == GL_VAL_SPFORM || global->type == GL_VAL_MACRO);
         gl_ast_node_t *args = node->value.cons.cdr;
+
+        // Macros are expanded at compile time and the expansion is compiled in place.
+        if (global != NULL && global->type == GL_VAL_MACRO) {
+            gl_ast_node_t *expansion = gl_macro_expand_ast_once(global, head, args);
+            if (expansion == NULL) {
+                __gl_compile_fallback(c, node);
+                return;
+            }
+            __gl_compile_expr(c, expansion);
+            return;
+        }
+
+        int is_special = global != NULL && global->type == GL_VAL_SPFORM;
 
         if (!is_special && __gl_compiler_resolve_local(c, head->value.symbol) < 0 &&
             gl_ast_cons_length(args) <= 255) {
