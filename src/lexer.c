@@ -140,7 +140,7 @@ static int __gl_escape_is_nul(const char *esc) {
         return 0;
     }
 
-    return digits > 0 && value == 0;
+    return digits > 0 && (unsigned char)value == 0;
 }
 
 // Characters that terminate a symbol token.
