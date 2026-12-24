@@ -153,11 +153,10 @@ static void __gl_compile_call(gl_compiler_t *c, gl_ast_node_t *head, gl_ast_node
     gl_chunk_write_u8(c->chunk, GL_OP_CALL, argc, loc);
 }
 
-// A symbol-headed form is a real call unless it names a special form/macro
-// (if/let are hardcoded; everything else is looked up in ENV so "while",
-// "quote", "defun", and user macros all fall back instead of being evaluated
-// as if their arguments were eager), a local shadows the name, or it has more
-// arguments than GL_OP_CALL's u8 operand can carry.
+// A symbol-headed form is a real call unless the head is a special form
+// (if/let hardcoded; "while", "quote", "defun" fall back via EVAL_AST), a
+// macro (expanded at compile time before the expansion is compiled), a local
+// that shadows the name, or the argument count exceeds GL_OP_CALL's u8 range.
 static void __gl_compile_form(gl_compiler_t *c, gl_ast_node_t *node) {
     gl_ast_node_t *head = node->value.cons.car;
 
