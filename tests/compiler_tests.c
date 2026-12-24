@@ -164,7 +164,8 @@ static void test_specform_falls_back(void) {
     TEST(used_fallback == 1, "let* is not yet compiled natively, so it falls back");
 
     gl_value_t *res = gl_vm_run(chunk, gl_global_env, NULL);
-    TEST(res != NULL && gl_value_get_int(res) == 1, "The fallback runs let* through the tree-walker");
+    TEST(res != NULL && gl_value_get_int(res) == 1,
+         "The fallback runs let* through the tree-walker");
 
     gl_chunk_destroy(chunk);
     free(chunk);
