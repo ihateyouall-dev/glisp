@@ -145,6 +145,32 @@ A variable holding a function can be called directly:
 (f 5) ; => 25
 ```
 
+### Bytecode VM
+
+Passing `--vm` to the interpreter routes user-defined function calls through a
+stack-based bytecode compiler and interpreter instead of the default tree-walker.
+
+```sh
+glisp --vm script.lisp
+```
+
+The compiler lowers arithmetic, `if`, `let`, and direct function calls to
+bytecode instructions. Everything else — special forms, macros, `while`, `for`,
+`let*` — executes through `gl_eval` from inside the VM at run time, so the full
+language is available regardless of whether a form is compiled natively.
+
+Current limitations of `--vm`:
+
+- Functions with `&optional` or `&rest` parameters always fall back to the
+  tree-walker; only functions with required parameters are compiled.
+- A function whose body uses an unsupported form (see above) and also has
+  parameters is run entirely by the tree-walker for that call.
+- Tail-call elimination is not performed by the VM; the C stack still grows with
+  recursive calls.
+
+The flag is experimental. The tree-walker remains the default and is unaffected
+when `--vm` is not given.
+
 ### Namespaces and lookup
 
 Functions and variables live in separate tables, but call resolution uses the
