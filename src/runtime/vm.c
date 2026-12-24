@@ -82,6 +82,27 @@ static gl_value_t *__gl_vm_dispatch(gl_vm_t *vm) {
             gl_value_vector_push_back(&vm->stack, res);
             break;
         }
+        case GL_OP_SET_GLOBAL: {
+            uint16_t idx = gl_chunk_read_u16(chunk, frame->ip);
+            frame->ip += 2;
+            gl_value_t *sym_val = *gl_value_vector_at(&chunk->constants, idx);
+            char *name = gl_value_get_symbol(sym_val);
+
+            gl_env_t *global_env = (gl_env_t *)frame->env->val;
+            while (global_env->parent != NULL) {
+                global_env = (gl_env_t *)global_env->parent->val;
+            }
+            if (gl_env_is_const(global_env, name)) {
+                char buf[256];
+                snprintf(buf, sizeof(buf), "Cannot modify constant '%s'", name);
+                gl_diagnostic_report_error(gl_make_error(GL_SYNTAX_ERROR, GL_ERROR, loc, buf));
+                return NULL;
+            }
+
+            gl_value_t *top = *gl_value_vector_at(&vm->stack, vm->stack.size - 1);
+            gl_env_set_var(global_env, name, top);
+            break;
+        }
         case GL_OP_JUMP:
             frame->ip = gl_chunk_read_u16(chunk, frame->ip);
             break;
