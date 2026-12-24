@@ -114,6 +114,7 @@ Usage: glisp [options] [file]
 
 Options:
   --no-stdlib      Do not autoload the standard library
+  --vm             Execute user-defined functions via the bytecode VM
   --no-history     Do not load or save REPL history
   -e, --eval EXPR  Evaluate an expression and exit; may be repeated
   -h, --help       Show help
