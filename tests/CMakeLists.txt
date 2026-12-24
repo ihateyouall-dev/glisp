@@ -4,6 +4,7 @@ add_executable(hashmap_tests hashmap_tests.c)
 add_executable(parser_tests parser_tests.c)
 add_executable(runtime_tests runtime_tests.c)
 add_executable(ansi_tests ansi_tests.c)
+add_executable(vm_bytecode_tests vm_bytecode_tests.c)
 
 target_link_libraries(lexer_tests PRIVATE lexer)
 target_link_libraries(vector_tests PRIVATE vector)
@@ -13,6 +14,7 @@ target_link_libraries(runtime_tests PRIVATE runtime repl_history)
 target_compile_definitions(runtime_tests
                            PRIVATE GLISP_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 target_link_libraries(ansi_tests PRIVATE vector)
+target_link_libraries(vm_bytecode_tests PRIVATE runtime)
 
 add_test(NAME lexer_tests COMMAND lexer_tests)
 add_test(NAME vector_tests COMMAND vector_tests)
@@ -22,6 +24,7 @@ add_test(NAME runtime_tests COMMAND runtime_tests)
 set_tests_properties(runtime_tests PROPERTIES WORKING_DIRECTORY
                                               "${CMAKE_SOURCE_DIR}")
 add_test(NAME ansi_tests COMMAND ansi_tests)
+add_test(NAME vm_bytecode_tests COMMAND vm_bytecode_tests)
 add_test(NAME gc_stress COMMAND glisp
                                 ${CMAKE_CURRENT_SOURCE_DIR}/gc_stress.lisp)
 set_tests_properties(gc_stress PROPERTIES TIMEOUT 300 PASS_REGULAR_EXPRESSION
