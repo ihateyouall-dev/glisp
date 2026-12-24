@@ -142,6 +142,21 @@ static void test_macro_expands_natively(void) {
     gl_ast_destroy(body);
 }
 
+static void test_while_and_set_local(void) {
+    // (let ((i 0)) (while (< i 5) (set i (+ i 1))) i) => 5
+    gl_ast_node_t *body = parse_body("((let ((i 0)) (while (< i 5) (set i (+ i 1))) i))");
+    int used_fallback = 1;
+    gl_chunk_t *chunk = gl_compile_body(body, NULL, 0, gl_global_env, &used_fallback);
+    TEST(used_fallback == 0, "while/set-local/let compile natively");
+
+    gl_value_t *res = gl_vm_run(chunk, gl_global_env, NULL);
+    TEST(res != NULL && gl_value_get_int(res) == 5, "while counting loop reaches 5");
+
+    gl_chunk_destroy(chunk);
+    free(chunk);
+    gl_ast_destroy(body);
+}
+
 static void test_specform_falls_back(void) {
     gl_ast_node_t *body = parse_body("((quote (1 2 3)))");
     int used_fallback = 0;
@@ -168,6 +183,7 @@ int main(void) {
     test_let_locals();
     test_vm_call_function();
     test_macro_expands_natively();
+    test_while_and_set_local();
     test_specform_falls_back();
 
     gl_destroy_memory_heap();
