@@ -134,6 +134,11 @@ static void __gl_trace_children(gl_mark_stack_t *stack, gl_value_t *val) {
         if (func && func->closure) {
             __gl_trace_value(stack, func->closure);
         }
+        if (func && func->chunk) {
+            for (size_t i = 0; i < func->chunk->constants.size; ++i) {
+                __gl_trace_value(stack, *gl_value_vector_at(&func->chunk->constants, i));
+            }
+        }
         break;
     }
     case GL_VAL_ARRAY: {
@@ -280,15 +285,14 @@ void gl_gc_collect(void) {
         __gl_trace_value(&stack, gl_temp_roots.data[i]);
     }
 
-    // The VM's operand stack holds live locals and call results; its frames'
-    // chunks hold constants that have not been pushed yet but still must
-    // survive, plus the environment used to resolve globals.
-    if (gl_active_vm != NULL) {
-        for (size_t i = 0; i < gl_active_vm->stack.size; ++i) {
-            __gl_trace_value(&stack, *gl_value_vector_at(&gl_active_vm->stack, i));
+    // All active VMs are chained through vm->prev; trace every level so that
+    // values on an outer VM's stack survive while a nested call runs.
+    for (gl_vm_t *vm = gl_active_vm; vm != NULL; vm = vm->prev) {
+        for (size_t i = 0; i < vm->stack.size; ++i) {
+            __gl_trace_value(&stack, *gl_value_vector_at(&vm->stack, i));
         }
-        for (size_t i = 0; i < gl_active_vm->frames.size; ++i) {
-            gl_vm_frame_t *frame = gl_vm_frames_at(&gl_active_vm->frames, i);
+        for (size_t i = 0; i < vm->frames.size; ++i) {
+            gl_vm_frame_t *frame = gl_vm_frames_at(&vm->frames, i);
             for (size_t j = 0; j < frame->chunk->constants.size; ++j) {
                 __gl_trace_value(&stack, *gl_value_vector_at(&frame->chunk->constants, j));
             }

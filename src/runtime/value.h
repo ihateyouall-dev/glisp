@@ -127,6 +127,7 @@ typedef struct {
 gl_value_t *gl_value_make_file(FILE *handle, char *name, int is_open, gl_file_mode_t mode);
 
 typedef struct gl_env_t gl_env_t;
+typedef struct gl_chunk_t gl_chunk_t;
 
 // Used for error handling
 /** One evaluated argument plus the source location of its expression. */
@@ -170,6 +171,8 @@ typedef struct {
     size_t min_args;              /**< Minimum accepted argument count. */
     size_t max_args;              /**< Maximum accepted argument count (ignored with &rest). */
     int has_rest;                 /**< Non-zero when the function has &rest. */
+    gl_chunk_t *chunk;            /**< Cached bytecode chunk, or NULL before first --vm call. */
+    int chunk_used_fallback;      /**< Non-zero when chunk contains GL_OP_EVAL_AST. */
 } gl_function_t;
 
 gl_value_t *gl_value_make_function(const char *name, gl_ast_node_t *tree,
