@@ -115,6 +115,7 @@ static void test_gc_roots_the_vm(void) {
     gl_vm_t vm;
     gl_value_vector_init(&vm.stack, NULL);
     gl_vm_frames_init(&vm.frames, NULL);
+    vm.prev = NULL;
     gl_value_t *kept_on_stack = gl_value_make_string("kept-on-stack");
     gl_value_vector_push_back(&vm.stack, kept_on_stack);
     gl_vm_frames_push_back(

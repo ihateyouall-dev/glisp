@@ -11,6 +11,7 @@
 #include "runtime/eval.h"
 #include "runtime/memory.h"
 #include "runtime/value.h"
+#include "runtime/vm.h"
 #include "utils/rl_wrapper.h"
 
 #include <assert.h>
@@ -127,6 +128,7 @@ static int __gl_eval_expression(const char *expr) {
 
 int main(int argc, char **argv) {
     int load_stdlib = 1;
+    int use_vm = 0;
     int persist_history = 1;
     int eval_count = 0;
     const char *file_to_run = NULL;
@@ -154,12 +156,15 @@ int main(int argc, char **argv) {
 
         if (strcmp(argv[i], "--no-stdlib") == 0) {
             load_stdlib = 0;
+        } else if (strcmp(argv[i], "--vm") == 0) {
+            use_vm = 1;
         } else if (strcmp(argv[i], "--no-history") == 0) {
             persist_history = 0;
         } else if (strcmp(argv[i], "-h") == 0 || strcmp(argv[i], "--help") == 0) {
             printf("Usage: %s [options] [file [args...]]\n\n", argv[0]);
             printf("Options:\n");
             printf("  --no-stdlib      Do not autoload standard library\n");
+            printf("  --vm             Execute functions via the bytecode VM\n");
             printf("  -e, --eval EXPR  Evaluate an expression before FILE, or exit if no FILE\n");
             printf("  --no-history     Do not load or save REPL history\n");
             printf("  -h, --help       Show this help message\n");
@@ -207,6 +212,9 @@ int main(int argc, char **argv) {
     // Build the runtime and, unless disabled, evaluate the standard library.
     gl_init_global_env();
     gl_set_argv(argc - script_arg_start, argv + script_arg_start);
+    if (use_vm) {
+        gl_vm_enabled = 1;
+    }
 
     if (load_stdlib && gl_load_stdlib() != 0) {
         // A missing or broken standard library would make the rest of the
