@@ -158,16 +158,43 @@ static void test_while_and_set_local(void) {
 }
 
 static void test_specform_falls_back(void) {
-    gl_ast_node_t *body = parse_body("((quote (1 2 3)))");
+    gl_ast_node_t *body = parse_body("((let* ((a 1) (b a)) b))");
     int used_fallback = 0;
     gl_chunk_t *chunk = gl_compile_body(body, NULL, 0, gl_global_env, &used_fallback);
-    TEST(used_fallback == 1, "quote is a special form, not a callable, so it falls back");
+    TEST(used_fallback == 1, "let* is not yet compiled natively, so it falls back");
+
+    gl_value_t *res = gl_vm_run(chunk, gl_global_env, NULL);
+    TEST(res != NULL && gl_value_get_int(res) == 1, "The fallback runs let* through the tree-walker");
+
+    gl_chunk_destroy(chunk);
+    free(chunk);
+    gl_ast_destroy(body);
+}
+
+static void test_quote_compiles_natively(void) {
+    gl_ast_node_t *body = parse_body("((quote (1 2 3)))");
+    int used_fallback = 1;
+    gl_chunk_t *chunk = gl_compile_body(body, NULL, 0, gl_global_env, &used_fallback);
+    TEST(used_fallback == 0, "quote compiles to a constant, no fallback");
 
     gl_value_t *res = gl_vm_run(chunk, gl_global_env, NULL);
     char *printed = res != NULL ? gl_value_to_string(res) : NULL;
-    TEST(printed != NULL && strcmp(printed, "(1 2 3)") == 0,
-         "The fallback runs quote through the real tree-walker");
+    TEST(printed != NULL && strcmp(printed, "(1 2 3)") == 0, "quoted list constant");
     free(printed);
+
+    gl_chunk_destroy(chunk);
+    free(chunk);
+    gl_ast_destroy(body);
+}
+
+static void test_progn_compiles_natively(void) {
+    gl_ast_node_t *body = parse_body("((progn 1 2 3))");
+    int used_fallback = 1;
+    gl_chunk_t *chunk = gl_compile_body(body, NULL, 0, gl_global_env, &used_fallback);
+    TEST(used_fallback == 0, "progn compiles natively");
+
+    gl_value_t *res = gl_vm_run(chunk, gl_global_env, NULL);
+    TEST(res != NULL && gl_value_get_int(res) == 3, "progn returns its last form");
 
     gl_chunk_destroy(chunk);
     free(chunk);
@@ -184,6 +211,8 @@ int main(void) {
     test_vm_call_function();
     test_macro_expands_natively();
     test_while_and_set_local();
+    test_quote_compiles_natively();
+    test_progn_compiles_natively();
     test_specform_falls_back();
 
     gl_destroy_memory_heap();
