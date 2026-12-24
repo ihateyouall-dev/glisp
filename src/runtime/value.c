@@ -149,6 +149,30 @@ static gl_value_t *__gl_ast_value(gl_ast_node_t *node) {
     return gl_value_make_nil();
 }
 
+// Values of these kinds never change in place, and neither does a finished cons
+// cell. A list is shareable when everything it holds is; the flag is computed
+// once per cell, so a call does not have to walk the list.
+int gl_value_is_shareable(gl_value_t *val) {
+    switch (val->type) {
+    case GL_VAL_NIL:
+    case GL_VAL_INT:
+    case GL_VAL_BIGNUM:
+    case GL_VAL_FLOAT:
+    case GL_VAL_STRING:
+    case GL_VAL_SYMBOL:
+    case GL_VAL_TYPEID:
+    case GL_VAL_BUILTIN:
+    case GL_VAL_SPFORM:
+    case GL_VAL_MACRO:
+    case GL_VAL_FUNCTION:
+        return 1;
+    case GL_VAL_CONS:
+        return val->shareable;
+    default:
+        return 0;
+    }
+}
+
 // Create literal cons of values. The spine is converted iteratively so that
 // large quoted lists do not consume the C stack.
 gl_value_t *gl_value_make_cons(gl_ast_cons_t cons) {
@@ -158,6 +182,7 @@ gl_value_t *gl_value_make_cons(gl_ast_cons_t cons) {
 
     gl_value_cons_t *dst = res->val;
     dst->car = __gl_ast_value(cons.car);
+    int shareable = gl_value_is_shareable(dst->car);
 
     gl_ast_node_t *cur = cons.cdr;
     while (cur != NULL && cur->type == GL_AST_CONS) {
@@ -169,11 +194,20 @@ gl_value_t *gl_value_make_cons(gl_ast_cons_t cons) {
         dst->cdr = cell;
         dst = cell->val;
         dst->car = __gl_ast_value(cur->value.cons.car);
+        shareable = shareable && gl_value_is_shareable(dst->car);
         cur = cur->value.cons.cdr;
     }
 
     dst->cdr = __gl_ast_value(cur);
+    shareable = shareable && gl_value_is_shareable(dst->cdr);
     gl_register_value(res);
+
+    if (shareable) {
+        for (gl_value_t *cell = res; cell->type == GL_VAL_CONS;
+             cell = ((gl_value_cons_t *)cell->val)->cdr) {
+            cell->shareable = 1;
+        }
+    }
     return res;
 }
 
@@ -225,6 +259,7 @@ gl_value_t *gl_value_make_cons_raw(gl_value_t *car, gl_value_t *cdr) {
     res->type = GL_VAL_CONS;
     res->val = cons;
     gl_register_value(res);
+    res->shareable = gl_value_is_shareable(car) && gl_value_is_shareable(cdr);
     return res;
 }
 
@@ -356,6 +391,8 @@ void gl_function_param_free(gl_function_param_t **param) {
     }
 }
 
+static uint64_t gl_function_identity = 0;
+
 gl_value_t *gl_value_make_function(const char *name, gl_ast_node_t *tree,
                                    gl_function_params_t *params, gl_value_t *closure) {
     gl_value_t *res = malloc(sizeof(gl_value_t));
@@ -368,6 +405,7 @@ gl_value_t *gl_value_make_function(const char *name, gl_ast_node_t *tree,
     func->min_args = 0;
     func->max_args = 0;
     func->has_rest = 0;
+    func->identity = ++gl_function_identity;
 
     if (params) {
         for (size_t i = 0; i < params->size; ++i) {
@@ -522,6 +560,7 @@ static gl_value_t *__gl_value_copy(gl_value_t *val, gl_copy_state_t *state) {
         func->min_args = orig->min_args;
         func->max_args = orig->max_args;
         func->has_rest = orig->has_rest;
+        func->identity = ++gl_function_identity;
         if (orig->params) {
             func->params = malloc(sizeof(gl_function_params_t));
             gl_function_params_init(func->params, orig->params->size, &gl_function_param_free);
@@ -563,6 +602,7 @@ static gl_value_t *__gl_value_copy(gl_value_t *val, gl_copy_state_t *state) {
         break;
     }
     gl_register_value(res);
+    res->shareable = val->shareable;
     if (container && state != NULL) {
         gl_value_hashmap_insert(&state->seen, key, res);
         gl_value_vector_push_back(&state->originals, val);

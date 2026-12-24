@@ -63,9 +63,11 @@ typedef struct gl_ast_node_t {
      */
     struct gl_ast_node_t *macro_expansion;
 
-    /** The macro value @c macro_expansion was produced from. A redefinition
-     * installs a new value, which invalidates the cache. */
-    const void *macro_expansion_for;
+    /** Identity of the macro that produced the cached expansion. */
+    uint64_t macro_expansion_for;
+
+    /** Older expansion retained until the owning call site is destroyed. */
+    struct gl_ast_node_t *previous_expansion;
 } gl_ast_node_t;
 
 /** Destroys a node through a pointer-to-pointer and clears the pointer. */

@@ -575,6 +575,10 @@ void test_audit_fixes(void) {
     TEST(eval_str("(for)") == NULL, "for without a spec is an error");
     TEST(eval_str("(set late 1 2)") == NULL, "set rejects extra arguments");
     TEST(eval_str("(progn 1 . 2)") == NULL, "progn rejects an improper argument list");
+    eval_str("(defmacro proper-macro (x) x)");
+    TEST(eval_str("(proper-macro 7 . 99)") == NULL, "Macro rejects an improper argument list");
+    eval_str("(defun improper-macro-call () (proper-macro 7 . 99))");
+    TEST(eval_str("(improper-macro-call)") == NULL, "Tail macro rejects an improper argument list");
     eval_str("(defun improper-tail-if () (if t . 5))");
     TEST(eval_str("(improper-tail-if)") == NULL, "tail if rejects an improper argument list");
     eval_str("(defun improper-tail-progn () (progn 1 . 2))");
@@ -1943,6 +1947,56 @@ void test_copy(void) {
     TEST(eval_str("(copy nil)")->type == GL_VAL_NIL, "copy of nil");
 }
 
+void test_argument_copies(void) {
+    eval_str("(defun arg-push (v) (push v 9) v)");
+    eval_str("(defun arg-push-first (l) (push (car l) 9) l)");
+    eval_str("(defun arg-push-second (l) (push (car (cdr l)) 9) l)");
+    eval_str("(defun arg-push-rest (&rest l) (push (car l) 9) l)");
+    eval_str("(defun arg-aset (a) (aset a 0 9) a)");
+    eval_str("(defun arg-hash (h) (hash-set h \"k\" 9) h)");
+    eval_str("(defun arg-same (l) l)");
+
+    eval_str("(set arg-vec {1 2})");
+    eval_str("(arg-push arg-vec)");
+    TEST(gl_value_get_int(eval_str("(len arg-vec)")) == 2, "a call copies a vector");
+    eval_str("(arg-push-rest arg-vec)");
+    TEST(gl_value_get_int(eval_str("(len arg-vec)")) == 2, "a rest parameter copies a vector");
+
+    eval_str("(set arg-arr (array 1 2))");
+    eval_str("(arg-aset arg-arr)");
+    TEST(gl_value_get_int(eval_str("(get arg-arr 0)")) == 1, "a call copies an array");
+
+    eval_str("(set arg-map (hash))");
+    eval_str("(hash-set arg-map \"k\" 1)");
+    eval_str("(arg-hash arg-map)");
+    TEST(gl_value_get_int(eval_str("(hash-get arg-map \"k\")")) == 1, "a call copies a hash map");
+
+    eval_str("(set arg-list (cons arg-vec nil))");
+    eval_str("(arg-push-first arg-list)");
+    TEST(gl_value_get_int(eval_str("(len arg-vec)")) == 2, "a call copies a vector inside a list");
+    eval_str("(arg-push-second (cons 1 arg-list))");
+    TEST(gl_value_get_int(eval_str("(len arg-vec)")) == 2, "a call copies a vector in a tail");
+
+    eval_str("(set arg-quoted '(1 {1 2}))");
+    eval_str("(arg-push-second arg-quoted)");
+    TEST(gl_value_get_int(eval_str("(len (car (cdr arg-quoted)))")) == 2,
+         "a call copies a vector inside a quoted list");
+
+    eval_str("(set arg-appended (cons 1 nil))");
+    eval_str("(add-to-list arg-appended arg-vec t)");
+    eval_str("(arg-push-second arg-appended)");
+    TEST(gl_value_get_int(eval_str("(len arg-vec)")) == 2,
+         "a call copies a vector appended by add-to-list");
+
+    eval_str("(set arg-plain (cons 1 (cons \"a\" nil)))");
+    TEST(eval_str("(arg-same arg-plain)") == eval_str("arg-plain"), "a call shares a plain list");
+    eval_str("(set arg-literal '(1 (2 3) x))");
+    TEST(eval_str("(arg-same arg-literal)") == eval_str("arg-literal"),
+         "a call shares a quoted list");
+    TEST(eval_str("(arg-same arg-list)") != eval_str("arg-list"),
+         "a call does not share a list with a vector");
+}
+
 void test_float_printing(void) {
     TEST(strcmp(gl_value_get_string(eval_str("(to-string 1.5)")), "1.5") == 0,
          "float prints short");
@@ -2867,6 +2921,15 @@ void test_macros(void) {
     TEST(gl_value_get_int(eval_str("(cached-redef-call)")) == 2,
          "redefining a macro invalidates the cached expansion");
 
+    TEST(gl_value_get_int(
+             eval_str("(set cached-i 0) (set cached-ok t) "
+                      "(while (< cached-i 200) "
+                      "  (defmacro cached-redef () cached-i) "
+                      "  (if (not (= (cached-redef-call) cached-i)) (set cached-ok nil)) "
+                      "  (defun cached-redef () nil) (pragma gc-collect) "
+                      "  (set cached-i (+ cached-i 1))) (if cached-ok cached-i -1)")) == 200,
+         "Macro redefinition survives allocator address reuse");
+
     eval_str("(defmacro cached-runaway () '(cached-runaway))");
     eval_str("(defun cached-runaway-call () (cached-runaway))");
     TEST(eval_expr("(cached-runaway-call)") == NULL,
@@ -3665,6 +3728,12 @@ void test_string_escapes(void) {
     TEST(nul == NULL, "a \\x00 escape in a string literal is a syntax error");
     TEST(strstr(diag, "NUL") != NULL, "the rejected \\x00 error mentions the NUL byte");
 
+    nul = eval_str_capture_stderr("(len \"a\\400b\")", diag, sizeof(diag));
+    TEST(nul == NULL, "An octal escape wrapping to NUL is a syntax error");
+    TEST(strstr(diag, "NUL") != NULL, "Wrapped octal escape diagnostic names NUL");
+    TEST(gl_value_get_int(eval_str("(len \"a\\377b\")")) == 3,
+         "Nonzero octal byte preserves the string");
+
     // A backslash before "0" is an ordinary backslash character, not a NUL.
     TEST(strcmp(gl_value_get_string(eval_str("\"\\\\0\"")), "\\0") == 0,
          "an escaped backslash before 0 is not a NUL escape");
@@ -4052,6 +4121,7 @@ int main(void) {
     test_std_io_helpers();
     test_logic_forms();
     test_copy();
+    test_argument_copies();
     test_float_printing();
     test_typeid();
     test_strings();

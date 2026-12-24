@@ -34,7 +34,8 @@ VECTOR_DEFINE(struct gl_ast_node_t *, gl_ast_vector)
 static gl_ast_node_t *__gl_ast_alloc(void) {
     gl_ast_node_t *res = gl_xmalloc(sizeof(gl_ast_node_t));
     res->macro_expansion = NULL;
-    res->macro_expansion_for = NULL;
+    res->macro_expansion_for = 0;
+    res->previous_expansion = NULL;
     res->symbol_hash = 0;
     return res;
 }
@@ -295,6 +296,9 @@ void gl_ast_destroy(gl_ast_node_t *node) {
             if (node->macro_expansion != NULL) {
                 gl_ast_vector_push_back(&pending, node->macro_expansion);
             }
+            if (node->previous_expansion != NULL) {
+                gl_ast_vector_push_back(&pending, node->previous_expansion);
+            }
             free(node);
             node = next;
         }
@@ -347,6 +351,9 @@ void gl_ast_destroy(gl_ast_node_t *node) {
 
         if (node->macro_expansion != NULL) {
             gl_ast_vector_push_back(&pending, node->macro_expansion);
+        }
+        if (node->previous_expansion != NULL) {
+            gl_ast_vector_push_back(&pending, node->previous_expansion);
         }
         free(node);
     }

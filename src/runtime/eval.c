@@ -303,30 +303,10 @@ gl_function_args_t *gl_eval_args(gl_ast_node_t *args) {
     return res;
 }
 
-// Values of these kinds never change in place, so a parameter can share the
-// argument instead of allocating a copy. Collections stay copied: a function
-// that pushes through a parameter must not change the caller's collection.
-static int __gl_value_is_immutable(gl_value_t *val) {
-    switch (val->type) {
-    case GL_VAL_NIL:
-    case GL_VAL_INT:
-    case GL_VAL_BIGNUM:
-    case GL_VAL_FLOAT:
-    case GL_VAL_STRING:
-    case GL_VAL_SYMBOL:
-    case GL_VAL_TYPEID:
-    case GL_VAL_BUILTIN:
-    case GL_VAL_SPFORM:
-    case GL_VAL_MACRO:
-    case GL_VAL_FUNCTION:
-        return 1;
-    default:
-        return 0;
-    }
-}
-
+// Collections that can change in place are copied: a function that pushes
+// through a parameter must not change the caller's collection.
 static gl_value_t *__gl_bind_argument(gl_value_t *val) {
-    return __gl_value_is_immutable(val) ? val : gl_value_copy(val);
+    return gl_value_is_shareable(val) ? val : gl_value_copy(val);
 }
 
 // Returns 0 when an optional default fails to evaluate; the error has already
@@ -367,7 +347,7 @@ static int __gl_define_function_args(const gl_function_t *function, gl_function_
             gl_value_t *rest_list = gl_value_make_nil();
             for (size_t j = argc; j > arg_idx; --j) {
                 rest_list =
-                    gl_value_make_cons_raw(gl_value_copy(args->data[j - 1]->val), rest_list);
+                    gl_value_make_cons_raw(__gl_bind_argument(args->data[j - 1]->val), rest_list);
             }
             gl_env_bind_param(env, p->name, rest_list);
             arg_idx = argc;
@@ -472,12 +452,12 @@ static int __gl_tail_list_is_proper(gl_ast_node_t *list) {
 
 // Returns the expansion of the macro call HEAD. A macro call is the same source
 // form every time it runs, so the expansion is cached on the call node and only
-// recomputed when a different macro value answers to the name. A stale entry
-// from a redefinition is not freed here: it may still be executing, so it is
-// left allocated instead of risking a use-after-free.
+// recomputed when a different macro value answers to the name. Older expansions
+// may still be executing, so the call site keeps them until it is destroyed.
 static gl_ast_node_t *__gl_macro_expansion(gl_value_t *macro_val, gl_ast_node_t *head,
                                            gl_ast_node_t *body) {
-    if (head->macro_expansion != NULL && head->macro_expansion_for == (const void *)macro_val) {
+    uint64_t identity = gl_value_get_macro(macro_val)->identity;
+    if (head->macro_expansion != NULL && head->macro_expansion_for == identity) {
         return head->macro_expansion;
     }
 
@@ -486,8 +466,9 @@ static gl_ast_node_t *__gl_macro_expansion(gl_value_t *macro_val, gl_ast_node_t 
         return NULL;
     }
 
+    expansion->previous_expansion = head->macro_expansion;
     head->macro_expansion = expansion;
-    head->macro_expansion_for = (const void *)macro_val;
+    head->macro_expansion_for = identity;
     return expansion;
 }
 
@@ -714,9 +695,8 @@ static gl_value_t *__gl_call_macro(gl_value_t *macro_val, gl_function_args_t *ar
 // root mark after the macro call.
 static gl_function_args_t *__gl_macro_args_from_ast(gl_ast_node_t *args) {
     size_t argc = 0;
-    for (gl_ast_node_t *cur = args; cur != NULL && cur->type == GL_AST_CONS;
-         cur = cur->value.cons.cdr) {
-        ++argc;
+    if (!__gl_eval_args_count(args, &argc)) {
+        return NULL;
     }
 
     gl_function_args_t *res = malloc(sizeof(gl_function_args_t));

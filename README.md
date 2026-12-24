@@ -300,7 +300,7 @@ time make bench
 | Script | Measures |
 | :--- | :--- |
 | `calls.lisp` | two hundred thousand tail calls with arithmetic in the body |
-| `lists.lisp` | building a list through a recursive function, the copy-heavy case |
+| `lists.lisp` | building a list through a recursive function |
 | `hash.lisp` | three thousand string keys inserted and read back |
 | `strings.lisp` | twenty thousand calls passing a string argument |
 

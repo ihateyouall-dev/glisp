@@ -71,8 +71,8 @@ the character without the backslash: `"\U"` is the one-character string `U`. A
 character after it, so `"\""` is a string holding one double quote, and a
 backslash before the closing quote leaves the string unterminated. Strings are
 NUL-terminated, so a NUL byte cannot be represented: `\0`, `\00`, `\x00`, and
-any other escape whose value is zero are syntax errors. The printer emits
-strings verbatim, so `write` cannot produce a form that the reader could read
+any other escape whose decoded byte is zero (including `\400`) are syntax errors.
+The printer emits strings verbatim, so `write` cannot produce a form that the reader could read
 back.
 
 The reader accepts dotted lists with at least one element before the dot, such as
@@ -203,7 +203,9 @@ protected. Attempts to modify a constant with `set`, `set-global`,
 - Arity is checked at call time. Functions with `&rest` require at least their
   required arguments; others require an argument count within
   `[min, max]`.
-- Parameters are bound to deep copies of the argument values.
+- Parameters behave as deep copies of the argument values. A list that holds no
+  array, vector, hash map or file cannot change, so it is shared instead of
+  copied.
 - Recursion is supported. A call in tail position, meaning the last form of a
   body or of an `if`, `cond`, `when`, `unless` or `progn` branch, reuses the
   caller's frame, so a loop written that way runs in constant stack.
@@ -224,7 +226,8 @@ evaluated for their side effects (none) and are not stored.
 A macro is a function from **unevaluated forms** to a form. In call position the
 evaluator does not evaluate the arguments: it converts them to runtime data,
 runs the macro body, converts the returned data back to syntax, and evaluates
-that expansion in the caller's environment.
+that expansion in the caller's environment. Redefining a macro invalidates cached
+expansions, including after garbage collection.
 
 ```lisp
 (defmacro my-unless (test &rest body)
