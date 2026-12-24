@@ -139,6 +139,54 @@ static void __gl_compile_let(gl_compiler_t *c, gl_ast_node_t *node) {
     c->locals_count = saved_locals;
 }
 
+// (set var val) where var is a local: compile val, SET_LOCAL slot. Falls back
+// for globals so the env machinery handles the assignment there.
+static void __gl_compile_set(gl_compiler_t *c, gl_ast_node_t *node) {
+    gl_ast_node_t *args = node->value.cons.cdr;
+    if (args == NULL || args->type != GL_AST_CONS) {
+        __gl_compile_fallback(c, node);
+        return;
+    }
+    gl_ast_node_t *var = args->value.cons.car;
+    gl_ast_node_t *rest = args->value.cons.cdr;
+    if (var == NULL || var->type != GL_AST_SYMBOL || rest == NULL ||
+        rest->type != GL_AST_CONS) {
+        __gl_compile_fallback(c, node);
+        return;
+    }
+    int slot = __gl_compiler_resolve_local(c, var->value.symbol);
+    if (slot < 0) {
+        __gl_compile_fallback(c, node);
+        return;
+    }
+    __gl_compile_expr(c, rest->value.cons.car);
+    gl_chunk_write_u16(c->chunk, GL_OP_SET_LOCAL, (uint16_t)slot, node->location);
+}
+
+// (while cond body...): compile as a backward-jump loop; returns nil.
+static void __gl_compile_while(gl_compiler_t *c, gl_ast_node_t *node) {
+    gl_ast_node_t *args = node->value.cons.cdr;
+    if (args == NULL || args->type != GL_AST_CONS) {
+        __gl_compile_fallback(c, node);
+        return;
+    }
+    gl_ast_node_t *condition = args->value.cons.car;
+    gl_ast_node_t *body = args->value.cons.cdr;
+
+    size_t loop_start = c->chunk->code.size;
+    __gl_compile_expr(c, condition);
+    size_t jf_operand = gl_chunk_write_u16(c->chunk, GL_OP_JUMP_IF_FALSE, 0, node->location);
+
+    for (gl_ast_node_t *cur = body; cur != NULL && cur->type == GL_AST_CONS;
+         cur = cur->value.cons.cdr) {
+        __gl_compile_expr(c, cur->value.cons.car);
+        gl_chunk_write_op(c->chunk, GL_OP_POP, cur->value.cons.car->location);
+    }
+    gl_chunk_write_u16(c->chunk, GL_OP_JUMP, (uint16_t)loop_start, node->location);
+    gl_chunk_patch_u16(c->chunk, jf_operand, (uint16_t)c->chunk->code.size);
+    gl_chunk_write_op(c->chunk, GL_OP_NIL, node->location);
+}
+
 static void __gl_compile_call(gl_compiler_t *c, gl_ast_node_t *head, gl_ast_node_t *args,
                               gl_location_t loc) {
     size_t idx = gl_chunk_add_constant(c->chunk, gl_value_make_symbol(head->value.symbol));
@@ -154,7 +202,7 @@ static void __gl_compile_call(gl_compiler_t *c, gl_ast_node_t *head, gl_ast_node
 }
 
 // A symbol-headed form is a real call unless the head is a special form
-// (if/let hardcoded; "while", "quote", "defun" fall back via EVAL_AST), a
+// (if/let/while/set hardcoded; "quote", "defun" fall back via EVAL_AST), a
 // macro (expanded at compile time before the expansion is compiled), a local
 // that shadows the name, or the argument count exceeds GL_OP_CALL's u8 range.
 static void __gl_compile_form(gl_compiler_t *c, gl_ast_node_t *node) {
@@ -167,6 +215,14 @@ static void __gl_compile_form(gl_compiler_t *c, gl_ast_node_t *node) {
         }
         if (strcmp(head->value.symbol, "let") == 0) {
             __gl_compile_let(c, node);
+            return;
+        }
+        if (strcmp(head->value.symbol, "while") == 0) {
+            __gl_compile_while(c, node);
+            return;
+        }
+        if (strcmp(head->value.symbol, "set") == 0) {
+            __gl_compile_set(c, node);
             return;
         }
 
