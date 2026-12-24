@@ -154,13 +154,14 @@ stack-based bytecode compiler and interpreter instead of the default tree-walker
 glisp --vm script.lisp
 ```
 
-The compiler lowers arithmetic, `if`, `let`, direct function calls, and macro
-calls to bytecode instructions. Macros are expanded at compile time and the
-expansion is compiled in place, so `when`, `unless`, `cond`, `and`, `or`, and
-any user-defined macro compile down to native bytecode when their expansion uses
-only supported forms. Special forms that are not handled natively — `while`,
-`for`, `let*`, `quote`, `defun`, `set` — execute through `gl_eval` from inside
-the VM at run time, so the full language is available regardless.
+The compiler lowers arithmetic, `if`, `let`, `while`, `set` (for local
+variables), direct function calls, and macro calls to bytecode instructions.
+Macros are expanded at compile time and the expansion is compiled in place, so
+`when`, `unless`, `cond`, `and`, `or`, and any user-defined macro compile down
+to native bytecode when their expansion uses only supported forms. Special forms
+that are not handled natively — `for`, `let*`, `quote`, `defun`, `set` for
+globals — execute through `gl_eval` from inside the VM at run time, so the full
+language is available regardless.
 
 Current limitations of `--vm`:
 
