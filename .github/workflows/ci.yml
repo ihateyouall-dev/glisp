@@ -103,6 +103,7 @@ jobs:
   macos:
     name: macOS (Apple Clang, ASan/UBSan)
     runs-on: macos-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -136,6 +137,7 @@ jobs:
   macos-leaks:
     name: macOS (leaks)
     runs-on: macos-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
