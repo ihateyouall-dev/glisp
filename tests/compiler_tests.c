@@ -77,6 +77,38 @@ static void test_let_locals(void) {
     gl_ast_destroy(body);
 }
 
+static void test_vm_call_function(void) {
+    // Build a minimal (defun sq (x) (* x x)) function value.
+    gl_ast_node_t *body = parse_body("((* x x))");
+    gl_function_params_t *par = malloc(sizeof(gl_function_params_t));
+    gl_function_params_init(par, 1, gl_function_param_free);
+    par->data[0] = gl_function_param_make("x", GL_PARAM_REQUIRED, NULL);
+    gl_value_t *fn = gl_value_make_function("sq", body, par, gl_global_env);
+    gl_function_t *func = gl_value_get_function(fn);
+
+    gl_function_args_t argv;
+    gl_function_args_init(&argv, 1, gl_function_arg_free);
+    argv.data[0] = malloc(sizeof(gl_function_arg_t));
+    argv.data[0]->val = gl_value_make_int(7);
+    argv.data[0]->location = (gl_location_t){0};
+
+    int fallback = 1;
+    gl_value_t *res = gl_vm_call_function(func, &argv, &fallback);
+    TEST(res != NULL && gl_value_get_int(res) == 49, "vm_call_function sq(7)=49");
+    TEST(fallback == 0, "sq has no fallback");
+    TEST(func->chunk != NULL, "Chunk cached on function after first call");
+
+    // Second call reuses the cached chunk.
+    argv.data[0] = malloc(sizeof(gl_function_arg_t));
+    argv.data[0]->val = gl_value_make_int(3);
+    argv.data[0]->location = (gl_location_t){0};
+    fallback = 1;
+    res = gl_vm_call_function(func, &argv, &fallback);
+    TEST(res != NULL && gl_value_get_int(res) == 9, "vm_call_function sq(3)=9 (cached chunk)");
+
+    gl_function_args_destroy(&argv);
+}
+
 static void test_specform_falls_back(void) {
     gl_ast_node_t *body = parse_body("((quote (1 2 3)))");
     int used_fallback = 0;
@@ -101,6 +133,7 @@ int main(void) {
     test_arithmetic_with_param();
     test_if_both_branches();
     test_let_locals();
+    test_vm_call_function();
     test_specform_falls_back();
 
     gl_destroy_memory_heap();

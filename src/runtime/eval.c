@@ -15,6 +15,7 @@
 #include "specforms.h"
 #include "syntax.h"
 #include "value.h"
+#include "vm.h"
 
 #include <stdint.h>
 #include <stdio.h>
@@ -951,6 +952,22 @@ static gl_value_t *__gl_eval_list(gl_ast_node_t *node, gl_value_t *func_val) {
         gl_init_call_stack();
         gl_call_stack_push_call(func_val, func_node);
 
+        if (gl_vm_enabled) {
+            int fallback = 0;
+            gl_value_t *vm_res = gl_vm_call_function(function, argv, &fallback);
+            if (!fallback) {
+                if (!vm_res) {
+                    gl_call_stack_print_stacktrace();
+                    gl_eval_args_release(argv);
+                    gl_gc_roots_release(root_mark);
+                    return NULL;
+                }
+                gl_call_stack_pop_call();
+                gl_eval_args_release(argv);
+                gl_gc_roots_release(root_mark);
+                return vm_res;
+            }
+        }
         gl_value_t *res = __gl_eval_function(function, argv);
 
         if (!res) {
@@ -1011,6 +1028,21 @@ gl_value_t *gl_call_function(gl_location_t loc, gl_value_t *func_val, gl_functio
         }
         gl_init_call_stack();
         gl_call_stack_push_call_at(func_val, loc);
+
+        if (gl_vm_enabled) {
+            int fallback = 0;
+            gl_value_t *vm_res = gl_vm_call_function(function, argv, &fallback);
+            if (!fallback) {
+                if (!vm_res) {
+                    gl_call_stack_print_stacktrace();
+                    gl_gc_roots_release(root_mark);
+                    return NULL;
+                }
+                gl_call_stack_pop_call();
+                gl_gc_roots_release(root_mark);
+                return vm_res;
+            }
+        }
         gl_value_t *res = __gl_eval_function(function, argv);
         if (!res) {
             gl_call_stack_print_stacktrace();

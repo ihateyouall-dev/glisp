@@ -48,7 +48,7 @@ VECTOR_DECLARE(gl_chunk_line_run_t, gl_chunk_line_runs)
  * diagnostics. AST nodes referenced by GL_OP_EVAL_AST are borrowed from the
  * tree the function was compiled from and outlive the chunk.
  */
-typedef struct {
+typedef struct gl_chunk_t {
     gl_chunk_code_t code;
     gl_value_vector_t constants;
     gl_chunk_ast_nodes_t ast_nodes;

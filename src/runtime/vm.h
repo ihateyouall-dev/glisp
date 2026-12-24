@@ -22,10 +22,14 @@ VECTOR_DECLARE(gl_vm_frame_t, gl_vm_frames)
 typedef struct gl_vm_t {
     gl_value_vector_t stack;
     gl_vm_frames_t frames;
+    struct gl_vm_t *prev; /**< Previously active VM, for GC root chaining. */
 } gl_vm_t;
 
-/** The VM currently running, or NULL. Traced as a GC root by memory.c. */
+/** The innermost running VM, or NULL. Chained through @ref gl_vm_t.prev; all traced by memory.c. */
 extern gl_vm_t *gl_active_vm;
+
+/** Non-zero when function calls should be dispatched via the bytecode VM. */
+extern int gl_vm_enabled;
 
 /**
  * Runs @p chunk from offset 0 in a fresh frame over @p env. When
@@ -35,3 +39,11 @@ extern gl_vm_t *gl_active_vm;
  * has already been reported).
  */
 gl_value_t *gl_vm_run(gl_chunk_t *chunk, gl_value_t *env, gl_value_vector_t *initial_locals);
+
+/**
+ * Tries to call @p function via the bytecode VM. Sets *fallback and returns
+ * NULL when the safety gate triggered; the caller must use the tree-walker
+ * instead. Returns NULL without setting *fallback on a real runtime error
+ * (a diagnostic has already been reported).
+ */
+gl_value_t *gl_vm_call_function(gl_function_t *function, gl_function_args_t *argv, int *fallback);

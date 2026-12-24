@@ -6,6 +6,7 @@
 #include "value.h"
 
 #include "ast.h"
+#include "bytecode.h"
 #include "env.h"
 #include "memory.h"
 #include "utils/alloc.h"
@@ -406,6 +407,8 @@ gl_value_t *gl_value_make_function(const char *name, gl_ast_node_t *tree,
     func->max_args = 0;
     func->has_rest = 0;
     func->identity = ++gl_function_identity;
+    func->chunk = NULL;
+    func->chunk_used_fallback = 0;
 
     if (params) {
         for (size_t i = 0; i < params->size; ++i) {
@@ -561,6 +564,8 @@ static gl_value_t *__gl_value_copy(gl_value_t *val, gl_copy_state_t *state) {
         func->max_args = orig->max_args;
         func->has_rest = orig->has_rest;
         func->identity = ++gl_function_identity;
+        func->chunk = NULL;
+        func->chunk_used_fallback = 0;
         if (orig->params) {
             func->params = malloc(sizeof(gl_function_params_t));
             gl_function_params_init(func->params, orig->params->size, &gl_function_param_free);
@@ -751,6 +756,10 @@ void gl_value_destroy(gl_value_t **val) {
             if (func->params) {
                 gl_function_params_destroy(func->params);
                 free(func->params);
+            }
+            if (func->chunk) {
+                gl_chunk_destroy(func->chunk);
+                free(func->chunk);
             }
             free(func);
             (*val)->val = NULL;
