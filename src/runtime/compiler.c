@@ -22,6 +22,13 @@ typedef struct {
     int used_fallback;
 } gl_compiler_t;
 
+static int __gl_compiler_proper_list(gl_ast_node_t *list) {
+    while (list != NULL && list->type == GL_AST_CONS) {
+        list = list->value.cons.cdr;
+    }
+    return list == NULL || list->type == GL_AST_NIL;
+}
+
 static void __gl_compiler_add_local(gl_compiler_t *c, char *name) {
     if (c->locals_count == c->locals_capacity) {
         size_t capacity = c->locals_capacity == 0 ? 4 : c->locals_capacity * 2;
@@ -76,7 +83,7 @@ static void __gl_compile_progn(gl_compiler_t *c, gl_ast_node_t *body, gl_locatio
 static void __gl_compile_if(gl_compiler_t *c, gl_ast_node_t *node) {
     gl_ast_node_t *args = node->value.cons.cdr;
     if (args == NULL || args->type != GL_AST_CONS || args->value.cons.cdr == NULL ||
-        args->value.cons.cdr->type != GL_AST_CONS) {
+        args->value.cons.cdr->type != GL_AST_CONS || !__gl_compiler_proper_list(args)) {
         __gl_compile_fallback(c, node);
         return;
     }
@@ -114,6 +121,11 @@ static void __gl_compile_let(gl_compiler_t *c, gl_ast_node_t *node) {
     gl_ast_node_t *bindings = args->value.cons.car;
     size_t saved_locals = c->locals_count;
 
+    if (!__gl_compiler_proper_list(args) || !__gl_compiler_proper_list(bindings)) {
+        __gl_compile_fallback(c, node);
+        return;
+    }
+
     gl_ast_node_t *cur = bindings;
     while (cur != NULL && cur->type == GL_AST_CONS) {
         gl_ast_node_t *binding = cur->value.cons.car;
@@ -124,9 +136,17 @@ static void __gl_compile_let(gl_compiler_t *c, gl_ast_node_t *node) {
             __gl_compile_fallback(c, node);
             return;
         }
+        gl_ast_node_t *init_rest = binding->value.cons.cdr->value.cons.cdr;
+        char *name = binding->value.cons.car->value.symbol;
+        if (init_rest == NULL || init_rest->type != GL_AST_NIL ||
+            gl_env_is_const((gl_env_t *)c->env->val, name)) {
+            c->locals_count = saved_locals;
+            __gl_compile_fallback(c, node);
+            return;
+        }
 
         __gl_compile_expr(c, binding->value.cons.cdr->value.cons.car);
-        __gl_compiler_add_local(c, binding->value.cons.car->value.symbol);
+        __gl_compiler_add_local(c, name);
         cur = cur->value.cons.cdr;
     }
 
@@ -149,6 +169,11 @@ static void __gl_compile_set(gl_compiler_t *c, gl_ast_node_t *node) {
     gl_ast_node_t *var = args->value.cons.car;
     gl_ast_node_t *rest = args->value.cons.cdr;
     if (var == NULL || var->type != GL_AST_SYMBOL || rest == NULL || rest->type != GL_AST_CONS) {
+        __gl_compile_fallback(c, node);
+        return;
+    }
+    if (!__gl_compiler_proper_list(args) ||
+        (rest->value.cons.cdr != NULL && rest->value.cons.cdr->type == GL_AST_CONS)) {
         __gl_compile_fallback(c, node);
         return;
     }
