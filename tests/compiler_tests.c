@@ -234,6 +234,29 @@ static void test_fallback_sees_let_locals(void) {
     gl_ast_destroy(body);
 }
 
+static void test_fallback_set_stays_on_call_frame(void) {
+    int saved_vm = gl_vm_enabled;
+    gl_vm_enabled = 1;
+
+    gl_parser_t def =
+        gl_make_parser("(defun fb-set () (let ((n 0)) (set fb-cl n) fb-cl))", "<test>");
+    gl_value_t *defined = gl_parse_and_eval(&def);
+    gl_parser_destroy(&def);
+    TEST(defined != NULL, "Define a function whose fallback set binds a new name");
+
+    gl_parser_t call = gl_make_parser("(fb-set)", "<test>");
+    gl_value_t *res = gl_parse_and_eval(&call);
+    gl_parser_destroy(&call);
+    TEST(res != NULL && gl_value_get_int(res) == 0, "Fallback set is visible inside the call");
+
+    gl_parser_t leak = gl_make_parser("fb-cl", "<test>");
+    gl_value_t *leaked = gl_parse_and_eval(&leak);
+    gl_parser_destroy(&leak);
+    TEST(leaked == NULL, "Fallback set does not leak onto the global env");
+
+    gl_vm_enabled = saved_vm;
+}
+
 static void test_lambda_captures_let_local(void) {
     gl_ast_node_t *body = parse_body("((let ((a 7)) (lambda () a)))");
     int used_fallback = 0;
@@ -352,6 +375,7 @@ int main(void) {
     test_set_global_compiles_natively();
     test_set_global_rejects_constant();
     test_fallback_sees_let_locals();
+    test_fallback_set_stays_on_call_frame();
     test_lambda_captures_let_local();
     test_specform_falls_back();
 
