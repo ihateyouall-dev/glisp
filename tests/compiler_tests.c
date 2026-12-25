@@ -1,4 +1,5 @@
 #include "parser.h"
+#include "runtime/callstack.h"
 #include "runtime/compiler.h"
 #include "runtime/env.h"
 #include "runtime/eval.h"
@@ -159,6 +160,40 @@ static void test_vm_copies_mutable_args(void) {
     TEST(res != NULL && gl_value_get_vector(res)->size == 2, "callee sees the pushed element");
     TEST(gl_value_get_vector(vec)->size == 1, "caller vector is unchanged");
 
+    gl_function_args_destroy(&argv);
+}
+
+static void test_eval_sees_vm_params(void) {
+    gl_ast_node_t *body = parse_body("((eval 'x))");
+    gl_function_params_t *par = malloc(sizeof(gl_function_params_t));
+    gl_function_params_init(par, 1, gl_function_param_free);
+    par->data[0] = gl_function_param_make("x", GL_PARAM_REQUIRED, NULL);
+    gl_value_t *fn = gl_value_make_function("ev", body, par, gl_global_env);
+    gl_function_t *func = gl_value_get_function(fn);
+
+    gl_function_args_t argv;
+    gl_function_args_init(&argv, 1, gl_function_arg_free);
+    argv.data[0] = malloc(sizeof(gl_function_arg_t));
+    argv.data[0]->val = gl_value_make_int(42);
+    argv.data[0]->location = (gl_location_t){0};
+
+    gl_init_call_stack();
+    gl_call_stack_push_call(fn, NULL);
+    gl_env_bind_param((gl_env_t *)gl_current_env()->val, "x", argv.data[0]->val);
+
+    int used_fallback = 0;
+    char *params[] = {"x"};
+    gl_chunk_t *chunk = gl_compile_body(body, params, 1, gl_global_env, &used_fallback);
+    TEST(used_fallback == 1, "eval falls back so the tree-walker can see locals");
+    gl_chunk_destroy(chunk);
+    free(chunk);
+
+    int fallback = 0;
+    gl_value_t *res = gl_vm_call_function(func, &argv, &fallback);
+    TEST(fallback == 1, "eval skips the VM");
+    TEST(res == NULL, "fallback returns no VM result");
+
+    gl_call_stack_pop_call();
     gl_function_args_destroy(&argv);
 }
 
@@ -411,6 +446,7 @@ int main(void) {
     test_let_locals();
     test_vm_call_function();
     test_vm_copies_mutable_args();
+    test_eval_sees_vm_params();
     test_macro_expands_natively();
     test_redefined_macro_recompiles();
     test_macro_defined_in_body();

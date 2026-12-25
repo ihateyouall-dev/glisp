@@ -92,6 +92,11 @@ static gl_value_t *__gl_vm_dispatch(gl_vm_t *vm) {
             frame->ip += 2;
             gl_value_t *top = *gl_value_vector_at(&vm->stack, vm->stack.size - 1);
             *gl_value_vector_at(&vm->stack, frame->base + slot) = top;
+            // Keep the call-frame params in sync so eval sees assignments.
+            gl_env_t *call_env = (gl_env_t *)gl_current_env()->val;
+            if (call_env->params != NULL && slot < call_env->param_count) {
+                call_env->params[slot].value = top;
+            }
             break;
         }
         case GL_OP_GET_GLOBAL: {
