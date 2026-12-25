@@ -64,6 +64,32 @@ static void test_if_both_branches(void) {
     gl_ast_destroy(body);
 }
 
+static void test_if_multiple_alternates(void) {
+    gl_ast_node_t *body = parse_body("((if x 1 2 3))");
+    char *params[] = {"x"};
+    int used_fallback = 1;
+    gl_chunk_t *chunk = gl_compile_body(body, params, 1, gl_global_env, &used_fallback);
+    TEST(used_fallback == 0, "if with several alternates compiles natively");
+
+    gl_value_vector_t truthy;
+    gl_value_vector_init(&truthy, NULL);
+    gl_value_vector_push_back(&truthy, gl_value_make_int(1));
+    gl_value_t *res_true = gl_vm_run(chunk, gl_global_env, &truthy);
+    TEST(res_true != NULL && gl_value_get_int(res_true) == 1, "if keeps the consequent");
+
+    gl_value_vector_t falsy;
+    gl_value_vector_init(&falsy, NULL);
+    gl_value_vector_push_back(&falsy, gl_value_make_nil());
+    gl_value_t *res_false = gl_vm_run(chunk, gl_global_env, &falsy);
+    TEST(res_false != NULL && gl_value_get_int(res_false) == 3, "if returns the last alternate");
+
+    gl_value_vector_destroy(&truthy);
+    gl_value_vector_destroy(&falsy);
+    gl_chunk_destroy(chunk);
+    free(chunk);
+    gl_ast_destroy(body);
+}
+
 static void test_let_locals(void) {
     gl_ast_node_t *body = parse_body("((let ((a 1) (b 2)) (+ a b)))");
     int used_fallback = 1;
@@ -264,6 +290,7 @@ int main(void) {
 
     test_arithmetic_with_param();
     test_if_both_branches();
+    test_if_multiple_alternates();
     test_let_locals();
     test_vm_call_function();
     test_macro_expands_natively();

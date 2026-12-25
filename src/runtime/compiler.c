@@ -84,8 +84,6 @@ static void __gl_compile_if(gl_compiler_t *c, gl_ast_node_t *node) {
     gl_ast_node_t *condition = args->value.cons.car;
     gl_ast_node_t *then_branch = args->value.cons.cdr->value.cons.car;
     gl_ast_node_t *else_rest = args->value.cons.cdr->value.cons.cdr;
-    gl_ast_node_t *else_branch =
-        (else_rest != NULL && else_rest->type == GL_AST_CONS) ? else_rest->value.cons.car : NULL;
 
     __gl_compile_expr(c, condition);
     size_t jf_operand = gl_chunk_write_u16(c->chunk, GL_OP_JUMP_IF_FALSE, 0, node->location);
@@ -94,8 +92,9 @@ static void __gl_compile_if(gl_compiler_t *c, gl_ast_node_t *node) {
     size_t jmp_operand = gl_chunk_write_u16(c->chunk, GL_OP_JUMP, 0, node->location);
 
     gl_chunk_patch_u16(c->chunk, jf_operand, (uint16_t)c->chunk->code.size);
-    if (else_branch != NULL) {
-        __gl_compile_expr(c, else_branch);
+    // Multiple alternates run in order; the last value is the result.
+    if (else_rest != NULL && else_rest->type == GL_AST_CONS) {
+        __gl_compile_progn(c, else_rest, node->location);
     } else {
         gl_chunk_write_op(c->chunk, GL_OP_NIL, node->location);
     }
