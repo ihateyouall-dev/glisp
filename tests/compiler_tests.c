@@ -239,6 +239,34 @@ static void test_set_global_compiles_natively(void) {
     gl_ast_destroy(body);
 }
 
+static void test_call_prefers_function_binding(void) {
+    gl_parser_t def = gl_make_parser(
+        "(defun call-foo () 1) (set call-foo 2) (defun call-f () (call-foo))", "<test>");
+    gl_parse_and_eval(&def);
+    gl_parser_destroy(&def);
+
+    gl_value_t *fn = gl_env_get_fun((gl_env_t *)gl_global_env->val, "call-f");
+    TEST(fn != NULL, "call-f is defined");
+    int fallback = 1;
+    gl_value_t *res = gl_vm_call_function(gl_value_get_function(fn), NULL, &fallback);
+    TEST(res != NULL && gl_value_get_int(res) == 1, "A compiled call uses the function binding");
+    TEST(fallback == 0, "A direct call compiles natively");
+}
+
+static void test_undefined_call_reports_function(void) {
+    gl_ast_node_t *body = parse_body("((no-such-fn))");
+    int used_fallback = 1;
+    gl_chunk_t *chunk = gl_compile_body(body, NULL, 0, gl_global_env, &used_fallback);
+    TEST(used_fallback == 0, "An undefined direct call still compiles");
+
+    gl_value_t *res = gl_vm_run(chunk, gl_global_env, NULL);
+    TEST(res == NULL, "An undefined compiled call fails");
+
+    gl_chunk_destroy(chunk);
+    free(chunk);
+    gl_ast_destroy(body);
+}
+
 static void test_set_global_rejects_constant(void) {
     gl_env_set_const((gl_env_t *)gl_global_env->val, "sg-const", gl_value_make_int(1));
 
@@ -272,6 +300,8 @@ int main(void) {
     test_quote_compiles_natively();
     test_progn_compiles_natively();
     test_set_global_compiles_natively();
+    test_call_prefers_function_binding();
+    test_undefined_call_reports_function();
     test_set_global_rejects_constant();
     test_specform_falls_back();
 
