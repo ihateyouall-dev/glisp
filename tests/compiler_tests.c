@@ -177,6 +177,24 @@ static void test_while_and_set_local(void) {
     gl_ast_destroy(body);
 }
 
+static void test_tail_call_reuses_frame(void) {
+    int saved_vm = gl_vm_enabled;
+    gl_vm_enabled = 1;
+
+    gl_parser_t def = gl_make_parser(
+        "(defun tco-down (n acc) (if (= n 0) acc (tco-down (- n 1) (+ acc 1))))", "<test>");
+    gl_value_t *defined = gl_parse_and_eval(&def);
+    gl_parser_destroy(&def);
+    TEST(defined != NULL, "Define a tail-recursive countdown");
+
+    gl_parser_t call = gl_make_parser("(tco-down 20000 0)", "<test>");
+    gl_value_t *res = gl_parse_and_eval(&call);
+    gl_parser_destroy(&call);
+    TEST(res != NULL && gl_value_get_int(res) == 20000, "Tail call of 20000 steps finishes");
+
+    gl_vm_enabled = saved_vm;
+}
+
 static void test_specform_falls_back(void) {
     gl_ast_node_t *body = parse_body("((let* ((a 1) (b a)) b))");
     int used_fallback = 0;
@@ -273,6 +291,7 @@ int main(void) {
     test_progn_compiles_natively();
     test_set_global_compiles_natively();
     test_set_global_rejects_constant();
+    test_tail_call_reuses_frame();
     test_specform_falls_back();
 
     gl_destroy_memory_heap();
