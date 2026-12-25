@@ -421,9 +421,30 @@ static void test_set_global_rejects_constant(void) {
     gl_env_set_const((gl_env_t *)gl_global_env->val, "sg-const", gl_value_make_int(1));
 
     gl_ast_node_t *body = parse_body("((set-global sg-const 2))");
+    gl_ast_node_t *name = body->value.cons.car->value.cons.cdr->value.cons.car;
     int used_fallback = 1;
     gl_chunk_t *chunk = gl_compile_body(body, NULL, 0, gl_global_env, &used_fallback);
+    size_t i = 0;
+    int matched = 0;
     TEST(used_fallback == 0, "set-global on a constant still compiles natively");
+
+    while (i < chunk->code.size) {
+        uint8_t op = gl_chunk_read_u8(chunk, i);
+        gl_location_t loc = gl_chunk_location_at(chunk, i);
+        if (op == GL_OP_SET_GLOBAL) {
+            matched = loc.column == name->location.column;
+            break;
+        }
+        ++i;
+        if (op == GL_OP_CONST || op == GL_OP_GET_LOCAL || op == GL_OP_SET_LOCAL ||
+            op == GL_OP_GET_GLOBAL || op == GL_OP_SET_GLOBAL || op == GL_OP_JUMP ||
+            op == GL_OP_JUMP_IF_FALSE || op == GL_OP_EVAL_AST) {
+            i += 2;
+        } else if (op == GL_OP_CALL) {
+            i += 1;
+        }
+    }
+    TEST(matched, "set-global errors point at the variable name");
 
     gl_value_t *res = gl_vm_run(chunk, gl_global_env, NULL);
     TEST(res == NULL, "set-global on a constant fails through the VM op");

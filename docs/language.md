@@ -174,6 +174,8 @@ Current limitations of `--vm`:
   `let` locals, which the VM keeps on its own stack.
 - Tail-call elimination is not performed by the VM; the C stack still grows with
   recursive calls.
+- A compiled `set-global` reports a constant error at the variable name, the
+  same place the tree-walker uses.
 
 The flag is experimental. The tree-walker remains the default and is unaffected
 when `--vm` is not given.
