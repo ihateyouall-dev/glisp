@@ -168,6 +168,9 @@ static void __gl_vm_promote_bindings(gl_env_t *from, gl_env_t *to, gl_vm_frame_t
     }
 }
 
+static int __gl_vm_ensure_chunk(gl_function_t *function, int *fallback);
+static gl_value_t *__gl_vm_bind_argument(gl_value_t *val);
+
 // Runs the top frame of VM to its GL_OP_RETURN. Returns NULL on error.
 static gl_value_t *__gl_vm_dispatch(gl_vm_t *vm) {
     gl_vm_frame_t *frame = gl_vm_frames_at(&vm->frames, vm->frames.size - 1);
@@ -287,7 +290,8 @@ static gl_value_t *__gl_vm_dispatch(gl_vm_t *vm) {
             }
             break;
         }
-        case GL_OP_CALL: {
+        case GL_OP_CALL:
+        case GL_OP_TAIL_CALL: {
             uint8_t argc = gl_chunk_read_u8(chunk, frame->ip);
             frame->ip += 1;
 
@@ -302,6 +306,63 @@ static gl_value_t *__gl_vm_dispatch(gl_vm_t *vm) {
                 argv.data[argc - 1 - i] = arg;
             }
             gl_value_t *callee = gl_value_vector_pop_back(&vm->stack);
+
+            // A tail call to a plain compiled function replaces this frame
+            // instead of nesting another run.
+            if (op == GL_OP_TAIL_CALL && vm->owns_call_frame && gl_call_stack.size > 0 &&
+                callee != NULL && callee->type == GL_VAL_FUNCTION) {
+                gl_function_t *function = gl_value_get_function(callee);
+                int fallback = 0;
+                if (!function->has_rest && function->min_args == function->max_args &&
+                    argv.size == function->min_args) {
+                    size_t root_mark = gl_gc_root_mark();
+                    gl_gc_push_root(callee);
+                    for (size_t i = 0; i < argv.size; ++i) {
+                        gl_gc_push_root(argv.data[i]->val);
+                    }
+                    if (__gl_vm_ensure_chunk(function, &fallback)) {
+                        gl_chunk_t *next = function->chunk;
+                        gl_value_t *env = function->closure ? function->closure : gl_global_env;
+                        gl_value_vector_t bound;
+                        gl_value_vector_init(&bound, NULL);
+                        for (size_t i = 0; i < argv.size; ++i) {
+                            gl_value_t *val = __gl_vm_bind_argument(argv.data[i]->val);
+                            gl_gc_push_root(val);
+                            gl_value_vector_push_back(&bound, val);
+                        }
+
+                        gl_call_stack_pop_call();
+                        gl_call_stack_push_call_at(callee, loc);
+                        gl_env_t *call_env = (gl_env_t *)gl_current_env()->val;
+                        for (size_t i = 0; i < bound.size; ++i) {
+                            gl_env_bind_param(call_env, function->params->data[i]->name,
+                                              *gl_value_vector_at(&bound, i));
+                        }
+
+                        while (vm->stack.size > 0) {
+                            gl_value_vector_pop_back(&vm->stack);
+                        }
+                        while (frame->local_names.size > 0) {
+                            gl_vm_local_names_pop_back(&frame->local_names);
+                        }
+                        for (size_t i = 0; i < bound.size; ++i) {
+                            gl_value_vector_push_back(&vm->stack, *gl_value_vector_at(&bound, i));
+                        }
+
+                        --chunk->active;
+                        ++next->active;
+                        chunk = next;
+                        frame->chunk = next;
+                        frame->ip = 0;
+                        frame->env = env;
+                        gl_value_vector_destroy(&bound);
+                        gl_function_args_destroy(&argv);
+                        gl_gc_roots_release(root_mark);
+                        break;
+                    }
+                    gl_gc_roots_release(root_mark);
+                }
+            }
 
             gl_value_t *res = gl_call_function(loc, callee, &argv);
             gl_function_args_destroy(&argv);
@@ -402,8 +463,10 @@ static gl_value_t *__gl_vm_dispatch(gl_vm_t *vm) {
     }
 }
 
-gl_value_t *gl_vm_run(gl_chunk_t *chunk, gl_value_t *env, gl_value_vector_t *initial_locals) {
+static gl_value_t *__gl_vm_execute(gl_chunk_t *chunk, gl_value_t *env,
+                                   gl_value_vector_t *initial_locals, int owns_call_frame) {
     gl_vm_t vm;
+    vm.owns_call_frame = owns_call_frame;
     gl_value_vector_init(&vm.stack, NULL);
     gl_vm_frames_init(&vm.frames, __gl_vm_frame_destroy);
     vm.prev = gl_active_vm;
@@ -420,7 +483,9 @@ gl_value_t *gl_vm_run(gl_chunk_t *chunk, gl_value_t *env, gl_value_vector_t *ini
 
     gl_active_vm = &vm;
 
+    ++chunk->active;
     gl_value_t *res = __gl_vm_dispatch(&vm);
+    --gl_vm_frames_at(&vm.frames, vm.frames.size - 1)->chunk->active;
 
     gl_active_vm = vm.prev;
 
@@ -428,6 +493,10 @@ gl_value_t *gl_vm_run(gl_chunk_t *chunk, gl_value_t *env, gl_value_vector_t *ini
     gl_value_vector_destroy(&vm.stack);
 
     return res;
+}
+
+gl_value_t *gl_vm_run(gl_chunk_t *chunk, gl_value_t *env, gl_value_vector_t *initial_locals) {
+    return __gl_vm_execute(chunk, env, initial_locals, 0);
 }
 
 // Collections that can change in place are copied, matching the tree-walker.
@@ -486,14 +555,16 @@ static int __gl_vm_bind_params(gl_function_t *function, gl_function_args_t *argv
     return 1;
 }
 
-gl_value_t *gl_vm_call_function(gl_function_t *function, gl_function_args_t *argv, int *fallback) {
+// Prepares FUNCTION for a VM run. Returns 1 when the chunk is ready; sets
+// *fallback when the tree-walker must run instead.
+static int __gl_vm_ensure_chunk(gl_function_t *function, int *fallback) {
     *fallback = 0;
 
     // The chunk holds macro expansions from compile time; recompile after a macro changed.
     if (function->chunk != NULL && function->chunk->macro_epoch != gl_macro_epoch) {
         if (function->chunk->active > 0) {
             *fallback = 1;
-            return NULL;
+            return 0;
         }
         gl_chunk_destroy(function->chunk);
         free(function->chunk);
@@ -522,11 +593,19 @@ gl_value_t *gl_vm_call_function(gl_function_t *function, gl_function_args_t *arg
             gl_chunk_destroy(chunk);
             free(chunk);
             *fallback = 1;
-            return NULL;
+            return 0;
         }
 
         function->chunk = chunk;
         function->chunk_used_fallback = used_fallback;
+    }
+
+    return 1;
+}
+
+gl_value_t *gl_vm_call_function(gl_function_t *function, gl_function_args_t *argv, int *fallback) {
+    if (!__gl_vm_ensure_chunk(function, fallback)) {
+        return NULL;
     }
 
     // Parameters behave as copies of mutable arguments, matching the tree-walker.
@@ -548,9 +627,7 @@ gl_value_t *gl_vm_call_function(gl_function_t *function, gl_function_args_t *arg
     }
 
     gl_value_t *env = function->closure ? function->closure : gl_global_env;
-    ++function->chunk->active;
-    gl_value_t *res = gl_vm_run(function->chunk, env, &locals);
-    --function->chunk->active;
+    gl_value_t *res = __gl_vm_execute(function->chunk, env, &locals, 1);
     gl_value_vector_destroy(&locals);
     gl_gc_roots_release(root_mark);
     return res;
