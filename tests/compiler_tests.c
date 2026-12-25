@@ -272,6 +272,36 @@ static void test_macro_expands_natively(void) {
     gl_ast_destroy(body);
 }
 
+static void test_optional_and_rest_params(void) {
+    gl_parser_t def = gl_make_parser("(defun opt-sum (x &optional (y (+ x 1))) (+ x y))"
+                                     "(defun opt-rest (x &rest xs) xs)",
+                                     "<test>");
+    gl_parse_and_eval(&def);
+    gl_parser_destroy(&def);
+
+    int prev = gl_vm_enabled;
+    gl_vm_enabled = 1;
+
+    gl_parser_t call1 = gl_make_parser("(opt-sum 4)", "<test>");
+    gl_value_t *res = gl_parse_and_eval(&call1);
+    gl_parser_destroy(&call1);
+    TEST(res != NULL && gl_value_get_int(res) == 9, "Optional default sees the earlier parameter");
+
+    gl_parser_t call2 = gl_make_parser("(opt-sum 4 10)", "<test>");
+    res = gl_parse_and_eval(&call2);
+    gl_parser_destroy(&call2);
+    TEST(res != NULL && gl_value_get_int(res) == 14, "Supplied optional argument is used");
+
+    gl_parser_t call3 = gl_make_parser("(opt-rest 1 2 3)", "<test>");
+    res = gl_parse_and_eval(&call3);
+    gl_parser_destroy(&call3);
+    char *printed = res != NULL ? gl_value_to_string(res) : NULL;
+    TEST(printed != NULL && strcmp(printed, "(2 3)") == 0, "Rest parameter collects leftover args");
+    free(printed);
+
+    gl_vm_enabled = prev;
+}
+
 static void test_redefined_macro_recompiles(void) {
     gl_parser_t one = gl_make_parser("(defmacro stale-m () 1)", "<test>");
     gl_parse_and_eval(&one);
@@ -592,6 +622,7 @@ int main(void) {
     test_vm_call_function();
     test_vm_copies_mutable_args();
     test_eval_sees_vm_params();
+    test_optional_and_rest_params();
     test_macro_expands_natively();
     test_redefined_macro_recompiles();
     test_macro_defined_in_body();

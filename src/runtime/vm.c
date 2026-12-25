@@ -263,14 +263,64 @@ gl_value_t *gl_vm_run(gl_chunk_t *chunk, gl_value_t *env, gl_value_vector_t *ini
     return res;
 }
 
+// Collections that can change in place are copied, matching the tree-walker.
+static gl_value_t *__gl_vm_bind_argument(gl_value_t *val) {
+    return gl_value_is_shareable(val) ? val : gl_value_copy(val);
+}
+
+// Fills LOCALS for required, optional and rest parameters. Optional defaults
+// are evaluated in the current call frame so they can see earlier parameters.
+static int __gl_vm_bind_params(gl_function_t *function, gl_function_args_t *argv,
+                               gl_value_vector_t *locals) {
+    size_t argc = argv != NULL ? argv->size : 0;
+    size_t arg_idx = 0;
+    gl_env_t *call_env = (gl_env_t *)gl_current_env()->val;
+
+    if (function->params == NULL) {
+        return 1;
+    }
+
+    for (size_t i = 0; i < function->params->size; ++i) {
+        gl_function_param_t *p = function->params->data[i];
+        gl_value_t *val = NULL;
+
+        if (p->kind == GL_PARAM_REQUIRED) {
+            if (argv == NULL || arg_idx >= argc) {
+                return 0;
+            }
+            val = __gl_vm_bind_argument(argv->data[arg_idx++]->val);
+        } else if (p->kind == GL_PARAM_OPTIONAL) {
+            if (argv != NULL && arg_idx < argc) {
+                val = __gl_vm_bind_argument(argv->data[arg_idx++]->val);
+            } else if (p->default_val != NULL) {
+                val = gl_eval(p->default_val);
+                if (val == NULL) {
+                    return 0;
+                }
+                val = __gl_vm_bind_argument(val);
+            } else {
+                val = gl_value_make_nil();
+            }
+        } else {
+            gl_value_t *rest = gl_value_make_nil();
+            if (argv != NULL) {
+                for (size_t j = argc; j > arg_idx; --j) {
+                    rest =
+                        gl_value_make_cons_raw(__gl_vm_bind_argument(argv->data[j - 1]->val), rest);
+                }
+            }
+            val = rest;
+            arg_idx = argc;
+        }
+
+        gl_value_vector_push_back(locals, val);
+        gl_env_bind_param(call_env, p->name, val);
+    }
+    return 1;
+}
+
 gl_value_t *gl_vm_call_function(gl_function_t *function, gl_function_args_t *argv, int *fallback) {
     *fallback = 0;
-
-    // Optional and rest params need binding logic the compiler does not emit.
-    if (function->has_rest || function->min_args != function->max_args) {
-        *fallback = 1;
-        return NULL;
-    }
 
     // The chunk holds macro expansions from compile time; recompile after a macro changed.
     if (function->chunk != NULL && function->chunk->macro_epoch != gl_macro_epoch) {
@@ -316,7 +366,12 @@ gl_value_t *gl_vm_call_function(gl_function_t *function, gl_function_args_t *arg
     size_t root_mark = gl_gc_root_mark();
     gl_value_vector_t locals;
     gl_value_vector_init(&locals, NULL);
-    if (argv != NULL) {
+    if (function->has_rest || function->min_args != function->max_args) {
+        if (!__gl_vm_bind_params(function, argv, &locals)) {
+            gl_value_vector_destroy(&locals);
+            return NULL;
+        }
+    } else if (argv != NULL) {
         for (size_t i = 0; i < argv->size; ++i) {
             gl_value_t *val = argv->data[i]->val;
             gl_value_t *bound = gl_value_is_shareable(val) ? val : gl_value_copy(val);
