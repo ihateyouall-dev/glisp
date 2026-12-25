@@ -35,6 +35,10 @@ typedef enum {
     GL_OP_VECTOR,        /**< u16 element count. Pops that many values, pushes a vector. */
     GL_OP_RETURN,        /**< No operand. Pops the top value and returns it from the frame. */
     GL_OP_EVAL_AST,      /**< u16 index into ast_nodes. Pushes gl_eval() of that node. */
+    GL_OP_ITER_PREP,     /**< No operand. Replaces the top collection with a walkable cursor. */
+    GL_OP_ITER_NEXT,     /**< u16 index slot, then u16 jump target. Advances the cursor in the
+                              slot below the index; pushes the next element, or jumps when the
+                              collection is exhausted. */
 } gl_op_t;
 
 VECTOR_DECLARE(uint8_t, gl_chunk_code)
@@ -92,6 +96,9 @@ size_t gl_chunk_write_u16(gl_chunk_t *chunk, gl_op_t op, uint16_t operand, gl_lo
 
 /** Emits an opcode followed by a u8 operand. Returns the instruction's offset. */
 size_t gl_chunk_write_u8(gl_chunk_t *chunk, gl_op_t op, uint8_t operand, gl_location_t loc);
+
+/** Appends a u16 operand with no opcode, for instructions that take two. */
+size_t gl_chunk_emit_u16(gl_chunk_t *chunk, uint16_t operand);
 
 /** Overwrites the u16 operand at @p operand_offset, for back-patching jumps. */
 void gl_chunk_patch_u16(gl_chunk_t *chunk, size_t operand_offset, uint16_t value);

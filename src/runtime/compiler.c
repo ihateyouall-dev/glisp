@@ -221,6 +221,66 @@ static void __gl_compile_while(gl_compiler_t *c, gl_ast_node_t *node) {
     gl_chunk_write_op(c->chunk, GL_OP_NIL, node->location);
 }
 
+// (for (var coll) body...): walk coll, bind var each step, return nil. Hidden
+// cursor and index slots sit under var so a nested let still sees stable slots.
+static void __gl_compile_for(gl_compiler_t *c, gl_ast_node_t *node) {
+    gl_ast_node_t *args = node->value.cons.cdr;
+    if (args == NULL || args->type != GL_AST_CONS) {
+        __gl_compile_fallback(c, node);
+        return;
+    }
+    gl_ast_node_t *iter_node = args->value.cons.car;
+    if (iter_node == NULL || iter_node->type != GL_AST_CONS) {
+        __gl_compile_fallback(c, node);
+        return;
+    }
+    gl_ast_node_t *iter_name = iter_node->value.cons.car;
+    if (iter_name == NULL || iter_name->type != GL_AST_SYMBOL) {
+        __gl_compile_fallback(c, node);
+        return;
+    }
+    if (gl_env_is_const((gl_env_t *)c->env->val, iter_name->value.symbol)) {
+        __gl_compile_fallback(c, node);
+        return;
+    }
+    gl_ast_node_t *coll_cons = iter_node->value.cons.cdr;
+    if (coll_cons == NULL || coll_cons->type != GL_AST_CONS ||
+        (coll_cons->value.cons.cdr != NULL && coll_cons->value.cons.cdr->type != GL_AST_NIL)) {
+        __gl_compile_fallback(c, node);
+        return;
+    }
+
+    size_t saved_locals = c->locals_count;
+    gl_ast_node_t *coll_node = coll_cons->value.cons.car;
+    __gl_compile_expr(c, coll_node);
+    gl_chunk_write_op(c->chunk, GL_OP_ITER_PREP, coll_node->location);
+    __gl_compiler_add_local(c, "");
+    size_t zero = gl_chunk_add_constant(c->chunk, gl_value_make_int(0));
+    gl_chunk_write_u16(c->chunk, GL_OP_CONST, (uint16_t)zero, node->location);
+    __gl_compiler_add_local(c, "");
+    gl_chunk_write_op(c->chunk, GL_OP_NIL, node->location);
+    __gl_compiler_add_local(c, iter_name->value.symbol);
+
+    uint16_t idx_slot = (uint16_t)(saved_locals + 1);
+    uint16_t var_slot = (uint16_t)(saved_locals + 2);
+    size_t loop_start = c->chunk->code.size;
+    gl_chunk_write_u16(c->chunk, GL_OP_ITER_NEXT, idx_slot, coll_node->location);
+    size_t end_operand = gl_chunk_emit_u16(c->chunk, 0);
+    gl_chunk_write_u16(c->chunk, GL_OP_SET_LOCAL, var_slot, node->location);
+    gl_chunk_write_op(c->chunk, GL_OP_POP, node->location);
+
+    for (gl_ast_node_t *cur = args->value.cons.cdr; cur != NULL && cur->type == GL_AST_CONS;
+         cur = cur->value.cons.cdr) {
+        __gl_compile_expr(c, cur->value.cons.car);
+        gl_chunk_write_op(c->chunk, GL_OP_POP, cur->value.cons.car->location);
+    }
+    gl_chunk_write_u16(c->chunk, GL_OP_JUMP, (uint16_t)loop_start, node->location);
+    gl_chunk_patch_u16(c->chunk, end_operand, (uint16_t)c->chunk->code.size);
+    gl_chunk_write_op(c->chunk, GL_OP_NIL, node->location);
+    gl_chunk_write_u16(c->chunk, GL_OP_POPN, 3, node->location);
+    c->locals_count = saved_locals;
+}
+
 static void __gl_compile_call(gl_compiler_t *c, gl_ast_node_t *head, gl_ast_node_t *args,
                               gl_location_t loc) {
     size_t idx = gl_chunk_add_constant(c->chunk, gl_value_make_symbol(head->value.symbol));
@@ -276,7 +336,7 @@ static void __gl_compile_set_global(gl_compiler_t *c, gl_ast_node_t *node) {
 }
 
 // A symbol-headed form is a real call unless the head is a special form
-// (if/let/while/set/progn/quote/set-global hardcoded; defun falls back via
+// (if/let/while/for/set/progn/quote/set-global hardcoded; defun falls back via
 // EVAL_AST), a macro (expanded at compile time before the expansion is compiled), a local
 // that shadows the name, or the argument count exceeds GL_OP_CALL's u8 range.
 static void __gl_compile_form(gl_compiler_t *c, gl_ast_node_t *node) {
@@ -293,6 +353,10 @@ static void __gl_compile_form(gl_compiler_t *c, gl_ast_node_t *node) {
         }
         if (strcmp(head->value.symbol, "while") == 0) {
             __gl_compile_while(c, node);
+            return;
+        }
+        if (strcmp(head->value.symbol, "for") == 0) {
+            __gl_compile_for(c, node);
             return;
         }
         if (strcmp(head->value.symbol, "set") == 0) {

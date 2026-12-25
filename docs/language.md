@@ -154,7 +154,7 @@ stack-based bytecode compiler and interpreter instead of the default tree-walker
 glisp --vm script.lisp
 ```
 
-The compiler lowers arithmetic, `if`, `let`, `while`, `set` (for local
+The compiler lowers arithmetic, `if`, `let`, `while`, `for`, `set` (for local
 variables), `progn`, `quote`, array and vector literals, direct and computed
 function calls, and macro calls to bytecode instructions. Macros are expanded at
 compile time and the expansion is
