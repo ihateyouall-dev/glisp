@@ -544,6 +544,38 @@ static void test_call_location_is_callee(void) {
     gl_ast_destroy(body);
 }
 
+static void test_local_call(void) {
+    gl_parser_t def = gl_make_parser("(defun local-add1 (x) (+ x 1))", "<test>");
+    gl_parse_and_eval(&def);
+    gl_parser_destroy(&def);
+
+    gl_ast_node_t *body = parse_body("((let ((g local-add1)) (g 4)))");
+    int used_fallback = 1;
+    gl_chunk_t *chunk = gl_compile_body(body, NULL, 0, gl_global_env, &used_fallback);
+    TEST(used_fallback == 0, "A local callee compiles natively");
+
+    gl_value_t *res = gl_vm_run(chunk, gl_global_env, NULL);
+    TEST(res != NULL && gl_value_get_int(res) == 5, "A local holding a function can be called");
+
+    gl_chunk_destroy(chunk);
+    free(chunk);
+    gl_ast_destroy(body);
+}
+
+static void test_local_shadows_if(void) {
+    gl_ast_node_t *body = parse_body("((let ((if 1)) (if 2 3)))");
+    int used_fallback = 1;
+    gl_chunk_t *chunk = gl_compile_body(body, NULL, 0, gl_global_env, &used_fallback);
+    TEST(used_fallback == 0, "A local named if compiles as a call");
+
+    gl_value_t *res = gl_vm_run(chunk, gl_global_env, NULL);
+    TEST(res == NULL, "Calling a non-callable local named if fails");
+
+    gl_chunk_destroy(chunk);
+    free(chunk);
+    gl_ast_destroy(body);
+}
+
 static void test_specform_falls_back(void) {
     gl_ast_node_t *body = parse_body("((let* ((a 1) (b a)) b))");
     int used_fallback = 0;
@@ -738,6 +770,8 @@ int main(void) {
     test_for_walks_array_vector_string();
     test_for_inside_while_reuses_slots();
     test_call_location_is_callee();
+    test_local_call();
+    test_local_shadows_if();
     test_specform_falls_back();
 
     gl_destroy_memory_heap();
