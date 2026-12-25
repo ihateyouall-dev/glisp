@@ -177,6 +177,20 @@ static void test_while_and_set_local(void) {
     gl_ast_destroy(body);
 }
 
+static void test_zero_arg_fallback_skips_vm(void) {
+    // let locals live on the VM stack; a fallback form cannot see them, so
+    // the whole call must skip the VM even with no parameters.
+    gl_ast_node_t *body = parse_body("((let ((a 7)) (let* ((b a)) b)))");
+    gl_value_t *fn = gl_value_make_function("za", body, NULL, gl_global_env);
+    gl_function_t *func = gl_value_get_function(fn);
+
+    int fallback = 0;
+    gl_value_t *res = gl_vm_call_function(func, NULL, &fallback);
+    TEST(fallback == 1, "0-arg body with fallback skips the VM");
+    TEST(res == NULL, "fallback returns no VM result");
+    TEST(func->chunk == NULL, "fallback chunk is not cached");
+}
+
 static void test_specform_falls_back(void) {
     gl_ast_node_t *body = parse_body("((let* ((a 1) (b a)) b))");
     int used_fallback = 0;
@@ -273,6 +287,7 @@ int main(void) {
     test_progn_compiles_natively();
     test_set_global_compiles_natively();
     test_set_global_rejects_constant();
+    test_zero_arg_fallback_skips_vm();
     test_specform_falls_back();
 
     gl_destroy_memory_heap();
