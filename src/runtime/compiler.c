@@ -44,6 +44,11 @@ static int __gl_compiler_resolve_local(gl_compiler_t *c, const char *name) {
 
 static void __gl_compile_expr(gl_compiler_t *c, gl_ast_node_t *node);
 
+static void __gl_compile_bind(gl_compiler_t *c, char *name, gl_location_t loc) {
+    size_t idx = gl_chunk_add_constant(c->chunk, gl_value_make_symbol(name));
+    gl_chunk_write_u16(c->chunk, GL_OP_BIND, (uint16_t)idx, loc);
+}
+
 static void __gl_compile_fallback(gl_compiler_t *c, gl_ast_node_t *node) {
     size_t idx = gl_chunk_add_ast_node(c->chunk, node);
     gl_chunk_write_u16(c->chunk, GL_OP_EVAL_AST, (uint16_t)idx, node->location);
@@ -121,21 +126,36 @@ static void __gl_compile_let(gl_compiler_t *c, gl_ast_node_t *node) {
         if (binding == NULL || binding->type != GL_AST_CONS || binding->value.cons.car == NULL ||
             binding->value.cons.car->type != GL_AST_SYMBOL || binding->value.cons.cdr == NULL ||
             binding->value.cons.cdr->type != GL_AST_CONS) {
-            c->locals_count = saved_locals;
             __gl_compile_fallback(c, node);
             return;
         }
-
-        __gl_compile_expr(c, binding->value.cons.cdr->value.cons.car);
-        __gl_compiler_add_local(c, binding->value.cons.car->value.symbol);
         cur = cur->value.cons.cdr;
     }
 
-    // The bound values stay on the operand stack for the rest of this chunk's
-    // execution: nothing reclaims a let's slots when its body finishes. That
-    // is wasted stack space, not a correctness problem, since nothing refers
-    // to them again once they leave compile-time scope here.
+    // let evaluates every initializer in the outer scope, then binds.
+    cur = bindings;
+    while (cur != NULL && cur->type == GL_AST_CONS) {
+        gl_ast_node_t *binding = cur->value.cons.car;
+        __gl_compile_expr(c, binding->value.cons.cdr->value.cons.car);
+        cur = cur->value.cons.cdr;
+    }
+    gl_chunk_write_op(c->chunk, GL_OP_PUSH_ENV, node->location);
+    cur = bindings;
+    while (cur != NULL && cur->type == GL_AST_CONS) {
+        gl_ast_node_t *binding = cur->value.cons.car;
+        __gl_compiler_add_local(c, binding->value.cons.car->value.symbol);
+        __gl_compile_bind(c, binding->value.cons.car->value.symbol, node->location);
+        cur = cur->value.cons.cdr;
+    }
+
+    // Bound values stay under the body result. POPN drops them so the next
+    // let in this chunk reuses the same slots.
     __gl_compile_progn(c, args->value.cons.cdr, node->location);
+    size_t bound = c->locals_count - saved_locals;
+    if (bound > 0) {
+        gl_chunk_write_u16(c->chunk, GL_OP_POPN, (uint16_t)bound, node->location);
+    }
+    gl_chunk_write_op(c->chunk, GL_OP_POP_ENV, node->location);
     c->locals_count = saved_locals;
 }
 
@@ -293,7 +313,10 @@ static void __gl_compile_form(gl_compiler_t *c, gl_ast_node_t *node) {
 
         int is_special = global != NULL && global->type == GL_VAL_SPFORM;
 
-        if (!is_special && __gl_compiler_resolve_local(c, head->value.symbol) < 0 &&
+        // An unknown head may be a macro defined later in this body, so the
+        // call falls back and the tree-walker expands it at run time.
+        if (global != NULL && !is_special &&
+            __gl_compiler_resolve_local(c, head->value.symbol) < 0 &&
             gl_ast_cons_length(args) <= 255) {
             __gl_compile_call(c, head, args, node->location);
             return;
@@ -348,6 +371,7 @@ gl_chunk_t *gl_compile_body(gl_ast_node_t *body, char **params, size_t param_cou
 
     for (size_t i = 0; i < param_count; ++i) {
         __gl_compiler_add_local(&c, params[i]);
+        __gl_compile_bind(&c, params[i], (gl_location_t){0});
     }
 
     __gl_compile_progn(&c, body, (gl_location_t){0});

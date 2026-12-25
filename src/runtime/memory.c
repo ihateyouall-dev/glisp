@@ -298,6 +298,9 @@ void gl_gc_collect(void) {
                 __gl_trace_value(&stack, *gl_value_vector_at(&frame->chunk->constants, j));
             }
             __gl_trace_value(&stack, frame->env);
+            for (size_t j = 0; j < frame->local_envs.size; ++j) {
+                __gl_trace_value(&stack, *gl_value_vector_at(&frame->local_envs, j));
+            }
         }
     }
 

@@ -78,6 +78,49 @@ static void test_let_locals(void) {
     gl_ast_destroy(body);
 }
 
+static void test_let_inits_use_outer_scope(void) {
+    gl_ast_node_t *body = parse_body("((let ((a 1)) (let ((a 2) (b a)) b)))");
+    int used_fallback = 1;
+    gl_chunk_t *chunk = gl_compile_body(body, NULL, 0, gl_global_env, &used_fallback);
+
+    gl_value_t *res = gl_vm_run(chunk, gl_global_env, NULL);
+    TEST(res != NULL && gl_value_get_int(res) == 1, "let initializers see the outer binding");
+    TEST(used_fallback == 0, "Parallel let compiles natively");
+
+    gl_chunk_destroy(chunk);
+    free(chunk);
+    gl_ast_destroy(body);
+}
+
+static void test_sequential_lets_reuse_slots(void) {
+    gl_ast_node_t *body = parse_body("((let ((a 1)) a) (let ((b 2)) b))");
+    int used_fallback = 1;
+    gl_chunk_t *chunk = gl_compile_body(body, NULL, 0, gl_global_env, &used_fallback);
+
+    gl_value_t *res = gl_vm_run(chunk, gl_global_env, NULL);
+    TEST(res != NULL && gl_value_get_int(res) == 2, "A later let reads its own binding");
+    TEST(used_fallback == 0, "Sequential lets compile natively");
+
+    gl_chunk_destroy(chunk);
+    free(chunk);
+    gl_ast_destroy(body);
+}
+
+static void test_let_inside_while(void) {
+    gl_ast_node_t *body = parse_body(
+        "((let ((i 0) (s 0)) (while (< i 3) (let ((x i)) (set s (+ s x))) (set i (+ i 1))) s))");
+    int used_fallback = 1;
+    gl_chunk_t *chunk = gl_compile_body(body, NULL, 0, gl_global_env, &used_fallback);
+
+    gl_value_t *res = gl_vm_run(chunk, gl_global_env, NULL);
+    TEST(res != NULL && gl_value_get_int(res) == 3, "let inside while rebinds each iteration");
+    TEST(used_fallback == 0, "let inside while compiles natively");
+
+    gl_chunk_destroy(chunk);
+    free(chunk);
+    gl_ast_destroy(body);
+}
+
 static void test_vm_call_function(void) {
     // Build a minimal (defun sq (x) (* x x)) function value.
     gl_ast_node_t *body = parse_body("((* x x))");
@@ -162,6 +205,20 @@ static void test_redefined_macro_recompiles(void) {
     TEST(res != NULL && gl_value_get_int(res) == 2, "Redefined macro invalidates the chunk");
 }
 
+static void test_macro_defined_in_body(void) {
+    gl_ast_node_t *body = parse_body("((defmacro nested-body-m (x) 7) (nested-body-m 1))");
+    int used_fallback = 0;
+    gl_chunk_t *chunk = gl_compile_body(body, NULL, 0, gl_global_env, &used_fallback);
+    TEST(used_fallback == 1, "A macro defined in the body falls back");
+
+    gl_value_t *res = gl_vm_run(chunk, gl_global_env, NULL);
+    TEST(res != NULL && gl_value_get_int(res) == 7, "Macro defined in the body still expands");
+
+    gl_chunk_destroy(chunk);
+    free(chunk);
+    gl_ast_destroy(body);
+}
+
 static void test_while_and_set_local(void) {
     // (let ((i 0)) (while (< i 5) (set i (+ i 1))) i) => 5
     gl_ast_node_t *body = parse_body("((let ((i 0)) (while (< i 5) (set i (+ i 1))) i))");
@@ -175,6 +232,125 @@ static void test_while_and_set_local(void) {
     gl_chunk_destroy(chunk);
     free(chunk);
     gl_ast_destroy(body);
+}
+
+static void test_fallback_sees_let_locals(void) {
+    gl_ast_node_t *body = parse_body("((let ((a 1)) (let* ((b a)) b)))");
+    int used_fallback = 0;
+    gl_chunk_t *chunk = gl_compile_body(body, NULL, 0, gl_global_env, &used_fallback);
+    TEST(used_fallback == 1, "let* still falls back");
+
+    gl_value_t *res = gl_vm_run(chunk, gl_global_env, NULL);
+    TEST(res != NULL && gl_value_get_int(res) == 1, "Fallback let* reads a compiled let binding");
+
+    gl_chunk_destroy(chunk);
+    free(chunk);
+    gl_ast_destroy(body);
+}
+
+static void test_fallback_set_stays_on_call_frame(void) {
+    int saved_vm = gl_vm_enabled;
+    gl_vm_enabled = 1;
+
+    gl_parser_t def =
+        gl_make_parser("(defun fb-set () (let ((n 0)) (set fb-cl n) fb-cl))", "<test>");
+    gl_value_t *defined = gl_parse_and_eval(&def);
+    gl_parser_destroy(&def);
+    TEST(defined != NULL, "Define a function whose fallback set binds a new name");
+
+    gl_parser_t call = gl_make_parser("(fb-set)", "<test>");
+    gl_value_t *res = gl_parse_and_eval(&call);
+    gl_parser_destroy(&call);
+    TEST(res != NULL && gl_value_get_int(res) == 0, "Fallback set is visible inside the call");
+
+    gl_parser_t leak = gl_make_parser("fb-cl", "<test>");
+    gl_value_t *leaked = gl_parse_and_eval(&leak);
+    gl_parser_destroy(&leak);
+    TEST(leaked == NULL, "Fallback set does not leak onto the global env");
+
+    gl_vm_enabled = saved_vm;
+}
+
+static void test_closure_shares_let_mutation(void) {
+    int saved_vm = gl_vm_enabled;
+    gl_vm_enabled = 1;
+
+    gl_parser_t def = gl_make_parser(
+        "(defun fb-share () (let ((n 0)) (let ((c (lambda () (set n 5) n))) (c) n)))", "<test>");
+    gl_value_t *defined = gl_parse_and_eval(&def);
+    gl_parser_destroy(&def);
+    TEST(defined != NULL, "Define a function whose closure mutates a let binding");
+
+    gl_parser_t call = gl_make_parser("(fb-share)", "<test>");
+    gl_value_t *res = gl_parse_and_eval(&call);
+    gl_parser_destroy(&call);
+    TEST(res != NULL && gl_value_get_int(res) == 5, "Closure mutation is visible in the outer let");
+
+    gl_vm_enabled = saved_vm;
+}
+
+static void test_let_scopes_fallback_set(void) {
+    int saved_vm = gl_vm_enabled;
+    gl_vm_enabled = 1;
+
+    gl_parser_t def = gl_make_parser(
+        "(defun fb-let-scope () (progn (let ((n 0)) (set inner-cl 1)) inner-cl))", "<test>");
+    gl_value_t *defined = gl_parse_and_eval(&def);
+    gl_parser_destroy(&def);
+    TEST(defined != NULL, "Define a function that sets a new name inside let");
+
+    gl_parser_t call = gl_make_parser("(fb-let-scope)", "<test>");
+    gl_value_t *res = gl_parse_and_eval(&call);
+    gl_parser_destroy(&call);
+    TEST(res == NULL, "A set inside let does not survive the let");
+
+    gl_vm_enabled = saved_vm;
+}
+
+static void test_lambda_captures_let_local(void) {
+    gl_ast_node_t *body = parse_body("((let ((a 7)) (lambda () a)))");
+    int used_fallback = 0;
+    gl_chunk_t *chunk = gl_compile_body(body, NULL, 0, gl_global_env, &used_fallback);
+    TEST(used_fallback == 1, "lambda still falls back");
+
+    gl_value_t *fn = gl_vm_run(chunk, gl_global_env, NULL);
+    TEST(fn != NULL && fn->type == GL_VAL_FUNCTION, "Fallback lambda returns a function");
+
+    int fallback = 1;
+    gl_value_t *res = gl_vm_call_function(gl_value_get_function(fn), NULL, &fallback);
+    TEST(res != NULL && gl_value_get_int(res) == 7, "Lambda captures a compiled let binding");
+
+    gl_chunk_destroy(chunk);
+    free(chunk);
+    gl_ast_destroy(body);
+}
+
+static void test_param_fallback_runs_on_vm(void) {
+    int saved_vm = gl_vm_enabled;
+    gl_vm_enabled = 1;
+
+    gl_parser_t def = gl_make_parser("(defun eval-p (x) (eval 'x))", "<test>");
+    gl_value_t *defined = gl_parse_and_eval(&def);
+    gl_parser_destroy(&def);
+    TEST(defined != NULL, "Define a parameter function that falls back to eval");
+
+    gl_parser_t call = gl_make_parser("(eval-p 15)", "<test>");
+    gl_value_t *res = gl_parse_and_eval(&call);
+    gl_parser_destroy(&call);
+    TEST(res != NULL && gl_value_get_int(res) == 15, "Fallback eval sees a compiled parameter");
+
+    gl_parser_t mac_def = gl_make_parser("(defun mac-p (x) (defmacro mp (y) y) (mp x))", "<test>");
+    gl_value_t *mac_defined = gl_parse_and_eval(&mac_def);
+    gl_parser_destroy(&mac_def);
+    TEST(mac_defined != NULL, "Define a parameter function that defines a macro");
+
+    gl_parser_t mac_call = gl_make_parser("(mac-p 8)", "<test>");
+    gl_value_t *mac_res = gl_parse_and_eval(&mac_call);
+    gl_parser_destroy(&mac_call);
+    TEST(mac_res != NULL && gl_value_get_int(mac_res) == 8,
+         "A macro defined in the body still expands");
+
+    gl_vm_enabled = saved_vm;
 }
 
 static void test_specform_falls_back(void) {
@@ -265,14 +441,24 @@ int main(void) {
     test_arithmetic_with_param();
     test_if_both_branches();
     test_let_locals();
+    test_let_inits_use_outer_scope();
+    test_sequential_lets_reuse_slots();
+    test_let_inside_while();
     test_vm_call_function();
     test_macro_expands_natively();
     test_redefined_macro_recompiles();
+    test_macro_defined_in_body();
     test_while_and_set_local();
     test_quote_compiles_natively();
     test_progn_compiles_natively();
     test_set_global_compiles_natively();
     test_set_global_rejects_constant();
+    test_fallback_sees_let_locals();
+    test_fallback_set_stays_on_call_frame();
+    test_closure_shares_let_mutation();
+    test_let_scopes_fallback_set();
+    test_lambda_captures_let_local();
+    test_param_fallback_runs_on_vm();
     test_specform_falls_back();
 
     gl_destroy_memory_heap();

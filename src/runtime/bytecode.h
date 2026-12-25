@@ -21,6 +21,8 @@ typedef enum {
     GL_OP_CONST,         /**< u16 constant index. Pushes constants[index]. */
     GL_OP_NIL,           /**< No operand. Pushes nil. */
     GL_OP_POP,           /**< No operand. Pops and discards the top value. */
+    GL_OP_POPN,          /**< u16 count. Drops count values under the top, keeping the top. */
+    GL_OP_BIND,          /**< u16 constant index of a symbol. Names the next local slot. */
     GL_OP_GET_LOCAL,     /**< u16 slot. Pushes slots[slot]. */
     GL_OP_SET_LOCAL,     /**< u16 slot. Stores the top value into slots[slot]; does not pop. */
     GL_OP_GET_GLOBAL,    /**< u16 constant index of a symbol. Pushes its resolved value. */
@@ -31,6 +33,8 @@ typedef enum {
     GL_OP_CALL,          /**< u8 argument count. Pops callee and arguments, pushes the result. */
     GL_OP_RETURN,        /**< No operand. Pops the top value and returns it from the frame. */
     GL_OP_EVAL_AST,      /**< u16 index into ast_nodes. Pushes gl_eval() of that node. */
+    GL_OP_PUSH_ENV,      /**< No operand. Pushes a child of the current lexical env. */
+    GL_OP_POP_ENV,       /**< No operand. Pops the lexical env pushed by PUSH_ENV. */
 } gl_op_t;
 
 VECTOR_DECLARE(uint8_t, gl_chunk_code)

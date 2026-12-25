@@ -13,8 +13,45 @@
 #include "utils/alloc.h"
 
 #include <stdio.h>
+#include <string.h>
 
 VECTOR_DEFINE(gl_vm_frame_t, gl_vm_frames)
+VECTOR_DEFINE(char *, gl_vm_local_names)
+
+static void __gl_vm_frame_destroy(gl_vm_frame_t *frame) {
+    gl_vm_local_names_destroy(&frame->local_names);
+    gl_value_vector_destroy(&frame->local_envs);
+}
+
+static gl_value_t *__gl_vm_lex_env(gl_vm_frame_t *frame) {
+    if (gl_call_stack.size > 0) {
+        return gl_current_env();
+    }
+    return frame->env;
+}
+
+static gl_value_t *__gl_vm_local_binding(gl_vm_frame_t *frame, uint16_t slot) {
+    if (slot >= frame->local_envs.size) {
+        return NULL;
+    }
+    gl_value_t *env_val = *gl_value_vector_at(&frame->local_envs, slot);
+    gl_env_t *env = (gl_env_t *)env_val->val;
+    char *name = *gl_vm_local_names_at(&frame->local_names, slot);
+    if (env->variables == NULL) {
+        return NULL;
+    }
+    gl_value_t **bound = gl_value_table_get(env->variables, name);
+    return bound != NULL ? *bound : NULL;
+}
+
+static void __gl_vm_sync_locals(gl_vm_t *vm, gl_vm_frame_t *frame) {
+    for (size_t i = 0; i < frame->local_envs.size; ++i) {
+        gl_value_t *bound = __gl_vm_local_binding(frame, (uint16_t)i);
+        if (bound != NULL) {
+            *gl_value_vector_at(&vm->stack, frame->base + i) = bound;
+        }
+    }
+}
 
 gl_vm_t *gl_active_vm = NULL;
 int gl_vm_enabled = 0;
@@ -57,11 +94,39 @@ static gl_value_t *__gl_vm_dispatch(gl_vm_t *vm) {
         case GL_OP_POP:
             gl_value_vector_pop_back(&vm->stack);
             break;
+        case GL_OP_POPN: {
+            uint16_t n = gl_chunk_read_u16(chunk, frame->ip);
+            frame->ip += 2;
+            gl_value_t *top = gl_value_vector_pop_back(&vm->stack);
+            for (size_t i = 0; i < n; ++i) {
+                gl_value_vector_pop_back(&vm->stack);
+                gl_vm_local_names_pop_back(&frame->local_names);
+                gl_value_vector_pop_back(&frame->local_envs);
+            }
+            gl_value_vector_push_back(&vm->stack, top);
+            break;
+        }
+        case GL_OP_BIND: {
+            uint16_t idx = gl_chunk_read_u16(chunk, frame->ip);
+            frame->ip += 2;
+            gl_value_t *sym_val = *gl_value_vector_at(&chunk->constants, idx);
+            char *name = gl_value_get_symbol(sym_val);
+            size_t slot = frame->local_names.size;
+            gl_vm_local_names_push_back(&frame->local_names, name);
+            gl_value_t *lex_env = __gl_vm_lex_env(frame);
+            gl_value_vector_push_back(&frame->local_envs, lex_env);
+            gl_env_set_var((gl_env_t *)lex_env->val, name,
+                           *gl_value_vector_at(&vm->stack, frame->base + slot));
+            break;
+        }
         case GL_OP_GET_LOCAL: {
             uint16_t slot = gl_chunk_read_u16(chunk, frame->ip);
             frame->ip += 2;
-            gl_value_vector_push_back(&vm->stack,
-                                      *gl_value_vector_at(&vm->stack, frame->base + slot));
+            gl_value_t *bound = __gl_vm_local_binding(frame, slot);
+            if (bound == NULL) {
+                bound = *gl_value_vector_at(&vm->stack, frame->base + slot);
+            }
+            gl_value_vector_push_back(&vm->stack, bound);
             break;
         }
         case GL_OP_SET_LOCAL: {
@@ -69,13 +134,22 @@ static gl_value_t *__gl_vm_dispatch(gl_vm_t *vm) {
             frame->ip += 2;
             gl_value_t *top = *gl_value_vector_at(&vm->stack, vm->stack.size - 1);
             *gl_value_vector_at(&vm->stack, frame->base + slot) = top;
+            if (slot < frame->local_envs.size) {
+                gl_value_t *env_val = *gl_value_vector_at(&frame->local_envs, slot);
+                gl_env_set_var((gl_env_t *)env_val->val,
+                               *gl_vm_local_names_at(&frame->local_names, slot), top);
+            }
             break;
         }
         case GL_OP_GET_GLOBAL: {
             uint16_t idx = gl_chunk_read_u16(chunk, frame->ip);
             frame->ip += 2;
             gl_value_t *sym_val = *gl_value_vector_at(&chunk->constants, idx);
-            gl_value_t *res = __gl_vm_resolve_global(frame->env, sym_val, loc);
+            gl_value_t *lookup_env = frame->env;
+            if (gl_call_stack.size > 0) {
+                lookup_env = gl_current_env();
+            }
+            gl_value_t *res = __gl_vm_resolve_global(lookup_env, sym_val, loc);
             if (res == NULL) {
                 return NULL;
             }
@@ -135,17 +209,29 @@ static gl_value_t *__gl_vm_dispatch(gl_vm_t *vm) {
             if (res == NULL) {
                 return NULL;
             }
+            __gl_vm_sync_locals(vm, frame);
             gl_value_vector_push_back(&vm->stack, res);
             break;
         }
+        case GL_OP_PUSH_ENV: {
+            gl_value_t *parent_env = __gl_vm_lex_env(frame);
+            gl_value_t *child = gl_value_make_env(gl_make_env(parent_env));
+            gl_call_stack_push_env(child, NULL, NULL);
+            break;
+        }
+        case GL_OP_POP_ENV:
+            gl_call_stack_pop_env();
+            break;
         case GL_OP_RETURN:
             return gl_value_vector_pop_back(&vm->stack);
         case GL_OP_EVAL_AST: {
             uint16_t idx = gl_chunk_read_u16(chunk, frame->ip);
             frame->ip += 2;
             gl_ast_node_t *node = *gl_chunk_ast_nodes_at(&chunk->ast_nodes, idx);
-            gl_call_stack_push_env(frame->env, NULL, NULL);
+            gl_value_t *eval_env = __gl_vm_lex_env(frame);
+            gl_call_stack_push_env(eval_env, NULL, NULL);
             gl_value_t *res = gl_eval(node);
+            __gl_vm_sync_locals(vm, frame);
             gl_call_stack_pop_env();
             if (res == NULL) {
                 return NULL;
@@ -160,8 +246,9 @@ static gl_value_t *__gl_vm_dispatch(gl_vm_t *vm) {
 gl_value_t *gl_vm_run(gl_chunk_t *chunk, gl_value_t *env, gl_value_vector_t *initial_locals) {
     gl_vm_t vm;
     gl_value_vector_init(&vm.stack, NULL);
-    gl_vm_frames_init(&vm.frames, NULL);
+    gl_vm_frames_init(&vm.frames, __gl_vm_frame_destroy);
     vm.prev = gl_active_vm;
+    gl_init_call_stack();
 
     if (initial_locals != NULL) {
         for (size_t i = 0; i < initial_locals->size; ++i) {
@@ -169,14 +256,30 @@ gl_value_t *gl_vm_run(gl_chunk_t *chunk, gl_value_t *env, gl_value_vector_t *ini
         }
     }
 
-    gl_vm_frames_push_back(&vm.frames,
-                           (gl_vm_frame_t){.chunk = chunk, .ip = 0, .base = 0, .env = env});
+    gl_vm_frame_t frame = {.chunk = chunk, .ip = 0, .base = 0, .env = env};
+    gl_vm_local_names_init(&frame.local_names, NULL);
+    gl_value_vector_init(&frame.local_envs, NULL);
+    gl_vm_frames_push_back(&vm.frames, frame);
+
+    size_t env_mark = gl_call_stack.size;
+    int pushed_scratch = 0;
+    if (env_mark == 0) {
+        gl_call_stack_push_env(gl_value_make_env(gl_make_env(env)), NULL, NULL);
+        pushed_scratch = 1;
+    }
 
     gl_active_vm = &vm;
 
     gl_value_t *res = __gl_vm_dispatch(&vm);
 
     gl_active_vm = vm.prev;
+
+    while (gl_call_stack.size > env_mark + (size_t)pushed_scratch) {
+        gl_call_stack_pop_env();
+    }
+    if (pushed_scratch) {
+        gl_call_stack_pop_env();
+    }
 
     gl_vm_frames_destroy(&vm.frames);
     gl_value_vector_destroy(&vm.stack);
@@ -218,15 +321,6 @@ gl_value_t *gl_vm_call_function(gl_function_t *function, gl_function_args_t *arg
         gl_chunk_t *chunk =
             gl_compile_body(function->tree, params, param_count, gl_global_env, &used_fallback);
         free(params);
-
-        // A chunk that used the fallback cannot see VM stack slots; skip the VM
-        // for any function whose params would be hidden from those forms.
-        if (used_fallback && param_count > 0) {
-            gl_chunk_destroy(chunk);
-            free(chunk);
-            *fallback = 1;
-            return NULL;
-        }
 
         function->chunk = chunk;
         function->chunk_used_fallback = used_fallback;
