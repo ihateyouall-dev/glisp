@@ -14,6 +14,7 @@
 #include "utils/alloc.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 
 VECTOR_DEFINE(gl_vm_frame_t, gl_vm_frames)
 
@@ -30,6 +31,27 @@ static gl_value_t *__gl_vm_resolve_global(gl_value_t *env, gl_value_t *sym_val, 
     if (res == NULL) {
         char buf[1024];
         snprintf(buf, sizeof(buf), "undefined variable '%s'", name);
+        gl_diagnostic_report_error(gl_make_error(GL_SYMBOL_ERROR, GL_ERROR, loc, buf));
+    }
+    return res;
+}
+
+// Calls resolve as a callable, matching __gl_eval_list: a function binding
+// wins over a variable of the same name in the same frame.
+static gl_value_t *__gl_vm_resolve_callable(gl_value_t *env, gl_value_t *sym_val,
+                                            gl_location_t loc) {
+    char *name = gl_value_get_symbol(sym_val);
+    gl_value_t *res = gl_env_get_callable((gl_env_t *)env->val, name);
+    if (res == NULL) {
+        char buf[1024];
+        char *suggestion = gl_env_suggest_name((gl_env_t *)env->val, name);
+        if (suggestion != NULL) {
+            snprintf(buf, sizeof(buf), "undefined function '%s' (did you mean '%s'?)", name,
+                     suggestion);
+            free(suggestion);
+        } else {
+            snprintf(buf, sizeof(buf), "undefined function '%s'", name);
+        }
         gl_diagnostic_report_error(gl_make_error(GL_SYMBOL_ERROR, GL_ERROR, loc, buf));
     }
     return res;
@@ -77,6 +99,17 @@ static gl_value_t *__gl_vm_dispatch(gl_vm_t *vm) {
             frame->ip += 2;
             gl_value_t *sym_val = *gl_value_vector_at(&chunk->constants, idx);
             gl_value_t *res = __gl_vm_resolve_global(frame->env, sym_val, loc);
+            if (res == NULL) {
+                return NULL;
+            }
+            gl_value_vector_push_back(&vm->stack, res);
+            break;
+        }
+        case GL_OP_GET_CALLABLE: {
+            uint16_t idx = gl_chunk_read_u16(chunk, frame->ip);
+            frame->ip += 2;
+            gl_value_t *sym_val = *gl_value_vector_at(&chunk->constants, idx);
+            gl_value_t *res = __gl_vm_resolve_callable(frame->env, sym_val, loc);
             if (res == NULL) {
                 return NULL;
             }

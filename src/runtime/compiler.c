@@ -188,7 +188,7 @@ static void __gl_compile_while(gl_compiler_t *c, gl_ast_node_t *node) {
 static void __gl_compile_call(gl_compiler_t *c, gl_ast_node_t *head, gl_ast_node_t *args,
                               gl_location_t loc) {
     size_t idx = gl_chunk_add_constant(c->chunk, gl_value_make_symbol(head->value.symbol));
-    gl_chunk_write_u16(c->chunk, GL_OP_GET_GLOBAL, (uint16_t)idx, loc);
+    gl_chunk_write_u16(c->chunk, GL_OP_GET_CALLABLE, (uint16_t)idx, loc);
 
     uint8_t argc = 0;
     for (gl_ast_node_t *cur = args; cur != NULL && cur->type == GL_AST_CONS;

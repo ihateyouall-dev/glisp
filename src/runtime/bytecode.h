@@ -24,6 +24,7 @@ typedef enum {
     GL_OP_GET_LOCAL,     /**< u16 slot. Pushes slots[slot]. */
     GL_OP_SET_LOCAL,     /**< u16 slot. Stores the top value into slots[slot]; does not pop. */
     GL_OP_GET_GLOBAL,    /**< u16 constant index of a symbol. Pushes its resolved value. */
+    GL_OP_GET_CALLABLE,  /**< u16 constant index of a symbol. Pushes the callable of that name. */
     GL_OP_SET_GLOBAL,    /**< u16 constant index of a symbol. Stores the top value into the
                               outermost env frame, after a constant check; does not pop. */
     GL_OP_JUMP,          /**< u16 absolute target offset. Unconditional jump. */

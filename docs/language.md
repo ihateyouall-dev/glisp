@@ -181,7 +181,8 @@ when `--vm` is not given.
 Functions and variables live in separate tables, but call resolution uses the
 nearest lexical binding. Frames are searched from innermost to outermost; within
 one frame a function binding wins over a variable binding. A local variable can
-therefore hold a function and shadow a global function of the same name.
+therefore hold a function and shadow a global function of the same name. Compiled
+calls under `--vm` use the same lookup.
 
 ## Scoping and binding
 
