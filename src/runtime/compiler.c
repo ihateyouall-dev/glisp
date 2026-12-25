@@ -132,7 +132,6 @@ static void __gl_compile_let(gl_compiler_t *c, gl_ast_node_t *node) {
         if (binding == NULL || binding->type != GL_AST_CONS || binding->value.cons.car == NULL ||
             binding->value.cons.car->type != GL_AST_SYMBOL || binding->value.cons.cdr == NULL ||
             binding->value.cons.cdr->type != GL_AST_CONS) {
-            c->locals_count = saved_locals;
             __gl_compile_fallback(c, node);
             return;
         }
@@ -140,21 +139,27 @@ static void __gl_compile_let(gl_compiler_t *c, gl_ast_node_t *node) {
         char *name = binding->value.cons.car->value.symbol;
         if (init_rest == NULL || init_rest->type != GL_AST_NIL ||
             gl_env_is_const((gl_env_t *)c->env->val, name)) {
-            c->locals_count = saved_locals;
             __gl_compile_fallback(c, node);
             return;
         }
-
-        __gl_compile_expr(c, binding->value.cons.cdr->value.cons.car);
-        __gl_compiler_add_local(c, name);
         cur = cur->value.cons.cdr;
     }
 
-    // The bound values stay on the operand stack for the rest of this chunk's
-    // execution: nothing reclaims a let's slots when its body finishes. That
-    // is wasted stack space, not a correctness problem, since nothing refers
-    // to them again once they leave compile-time scope here.
+    cur = bindings;
+    while (cur != NULL && cur->type == GL_AST_CONS) {
+        gl_ast_node_t *binding = cur->value.cons.car;
+        __gl_compile_expr(c, binding->value.cons.cdr->value.cons.car);
+        __gl_compiler_add_local(c, binding->value.cons.car->value.symbol);
+        cur = cur->value.cons.cdr;
+    }
+
+    // Bound values stay under the body result. POPN drops them so the next
+    // let in this chunk reuses the same slots.
     __gl_compile_progn(c, args->value.cons.cdr, node->location);
+    size_t bound = c->locals_count - saved_locals;
+    if (bound > 0) {
+        gl_chunk_write_u16(c->chunk, GL_OP_POPN, (uint16_t)bound, node->location);
+    }
     c->locals_count = saved_locals;
 }
 

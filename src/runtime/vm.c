@@ -80,6 +80,16 @@ static gl_value_t *__gl_vm_dispatch(gl_vm_t *vm) {
         case GL_OP_POP:
             gl_value_vector_pop_back(&vm->stack);
             break;
+        case GL_OP_POPN: {
+            uint16_t n = gl_chunk_read_u16(chunk, frame->ip);
+            frame->ip += 2;
+            gl_value_t *top = gl_value_vector_pop_back(&vm->stack);
+            for (size_t i = 0; i < n; ++i) {
+                gl_value_vector_pop_back(&vm->stack);
+            }
+            gl_value_vector_push_back(&vm->stack, top);
+            break;
+        }
         case GL_OP_GET_LOCAL: {
             uint16_t slot = gl_chunk_read_u16(chunk, frame->ip);
             frame->ip += 2;
