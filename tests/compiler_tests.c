@@ -417,6 +417,36 @@ static void test_undefined_call_reports_function(void) {
     gl_ast_destroy(body);
 }
 
+static void test_collection_literals_see_locals(void) {
+    gl_ast_node_t *body = parse_body("((let ((a 1)) [a 2]))");
+    int used_fallback = 1;
+    gl_chunk_t *chunk = gl_compile_body(body, NULL, 0, gl_global_env, &used_fallback);
+    TEST(used_fallback == 0, "Array literal compiles natively");
+
+    gl_value_t *res = gl_vm_run(chunk, gl_global_env, NULL);
+    char *printed = res != NULL ? gl_value_to_string(res) : NULL;
+    TEST(printed != NULL && strcmp(printed, "[1 2]") == 0, "Array literal reads a let binding");
+    free(printed);
+
+    gl_chunk_destroy(chunk);
+    free(chunk);
+    gl_ast_destroy(body);
+
+    body = parse_body("((let ((a 1)) {a 2}))");
+    used_fallback = 1;
+    chunk = gl_compile_body(body, NULL, 0, gl_global_env, &used_fallback);
+    TEST(used_fallback == 0, "Vector literal compiles natively");
+
+    res = gl_vm_run(chunk, gl_global_env, NULL);
+    printed = res != NULL ? gl_value_to_string(res) : NULL;
+    TEST(printed != NULL && strcmp(printed, "{1 2}") == 0, "Vector literal reads a let binding");
+    free(printed);
+
+    gl_chunk_destroy(chunk);
+    free(chunk);
+    gl_ast_destroy(body);
+}
+
 static void test_set_global_rejects_constant(void) {
     gl_env_set_const((gl_env_t *)gl_global_env->val, "sg-const", gl_value_make_int(1));
 
@@ -456,6 +486,7 @@ int main(void) {
     test_set_global_compiles_natively();
     test_call_prefers_function_binding();
     test_undefined_call_reports_function();
+    test_collection_literals_see_locals();
     test_set_global_rejects_constant();
     test_zero_arg_fallback_skips_vm();
     test_bad_shapes_fall_back();

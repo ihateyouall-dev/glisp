@@ -362,6 +362,30 @@ static void __gl_compile_expr(gl_compiler_t *c, gl_ast_node_t *node) {
     case GL_AST_CONS:
         __gl_compile_form(c, node);
         break;
+    case GL_AST_ARRAY: {
+        size_t size = node->value.array.size;
+        if (size > 65535) {
+            __gl_compile_fallback(c, node);
+            break;
+        }
+        for (size_t i = 0; i < size; ++i) {
+            __gl_compile_expr(c, node->value.array.data[i]);
+        }
+        gl_chunk_write_u16(c->chunk, GL_OP_ARRAY, (uint16_t)size, node->location);
+        break;
+    }
+    case GL_AST_VECTOR: {
+        size_t size = node->value.vector.size;
+        if (size > 65535) {
+            __gl_compile_fallback(c, node);
+            break;
+        }
+        for (size_t i = 0; i < size; ++i) {
+            __gl_compile_expr(c, *gl_ast_vector_at(&node->value.vector, i));
+        }
+        gl_chunk_write_u16(c->chunk, GL_OP_VECTOR, (uint16_t)size, node->location);
+        break;
+    }
     default:
         __gl_compile_fallback(c, node);
         break;
