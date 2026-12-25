@@ -1073,20 +1073,30 @@ gl_value_t *gl_call_function(gl_location_t loc, gl_value_t *func_val, gl_functio
 
 static gl_value_t *__gl_eval_node(gl_ast_node_t *node, gl_value_t *callee);
 
+int gl_eval_depth_enter(gl_location_t loc) {
+    if (gl_eval_depth == GL_MAX_EVAL_DEPTH) {
+        gl_diagnostic_report_error(
+            gl_make_error(GL_RECURSION_ERROR, GL_ERROR, loc, "Maximum recursion depth exceeded"));
+        return 0;
+    }
+
+    ++gl_eval_depth;
+    return 1;
+}
+
+void gl_eval_depth_leave(void) { --gl_eval_depth; }
+
 static gl_value_t *__gl_eval(gl_ast_node_t *node, gl_value_t *callee) {
     if (node == NULL) {
         return NULL;
     }
 
-    if (gl_eval_depth == GL_MAX_EVAL_DEPTH) {
-        gl_diagnostic_report_error(gl_make_error(GL_RECURSION_ERROR, GL_ERROR, node->location,
-                                                 "Maximum recursion depth exceeded"));
+    if (!gl_eval_depth_enter(node->location)) {
         return NULL;
     }
 
-    ++gl_eval_depth;
     gl_value_t *res = __gl_eval_node(node, callee);
-    --gl_eval_depth;
+    gl_eval_depth_leave();
     return res;
 }
 

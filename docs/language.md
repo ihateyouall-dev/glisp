@@ -171,6 +171,8 @@ Current limitations of `--vm`:
   parameters is run entirely by the tree-walker for that call.
 - A compiled call in tail position reuses the current frame. A tail call that
   falls back to the tree-walker still grows the C stack.
+- Compiled calls count toward the same recursion-depth limit as the
+  tree-walker and report `Maximum recursion depth exceeded`.
 
 The flag is experimental. The tree-walker remains the default and is unaffected
 when `--vm` is not given.

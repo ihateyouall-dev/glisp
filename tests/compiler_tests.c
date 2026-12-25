@@ -210,6 +210,24 @@ static void test_tail_call_reuses_frame(void) {
     gl_vm_enabled = saved_vm;
 }
 
+static void test_nontail_hits_eval_depth(void) {
+    int saved_vm = gl_vm_enabled;
+    gl_vm_enabled = 1;
+
+    gl_parser_t def = gl_make_parser(
+        "(defun depth-down (n) (if (= n 0) 0 (+ 1 (depth-down (- n 1)))))", "<test>");
+    gl_value_t *defined = gl_parse_and_eval(&def);
+    gl_parser_destroy(&def);
+    TEST(defined != NULL, "Define a non-tail countdown");
+
+    gl_parser_t call = gl_make_parser("(depth-down 2000)", "<test>");
+    gl_value_t *res = gl_parse_and_eval(&call);
+    gl_parser_destroy(&call);
+    TEST(res == NULL, "Non-tail recursion hits the eval depth limit");
+
+    gl_vm_enabled = saved_vm;
+}
+
 static void test_specform_falls_back(void) {
     gl_ast_node_t *body = parse_body("((let* ((a 1) (b a)) b))");
     int used_fallback = 0;
@@ -307,6 +325,7 @@ int main(void) {
     test_set_global_compiles_natively();
     test_set_global_rejects_constant();
     test_tail_call_reuses_frame();
+    test_nontail_hits_eval_depth();
     test_specform_falls_back();
 
     gl_destroy_memory_heap();

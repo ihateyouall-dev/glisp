@@ -179,7 +179,12 @@ static gl_value_t *__gl_vm_dispatch(gl_vm_t *vm) {
             }
             gl_value_t *callee = gl_value_vector_pop_back(&vm->stack);
 
+            if (!gl_eval_depth_enter(loc)) {
+                gl_function_args_destroy(&argv);
+                return NULL;
+            }
             gl_value_t *res = gl_call_function(loc, callee, &argv);
+            gl_eval_depth_leave();
             gl_function_args_destroy(&argv);
             if (res == NULL) {
                 return NULL;
@@ -245,7 +250,12 @@ static gl_value_t *__gl_vm_dispatch(gl_vm_t *vm) {
                 }
             }
 
+            if (!gl_eval_depth_enter(loc)) {
+                gl_function_args_destroy(&argv);
+                return NULL;
+            }
             gl_value_t *res = gl_call_function(loc, callee, &argv);
+            gl_eval_depth_leave();
             gl_function_args_destroy(&argv);
             if (res == NULL) {
                 return NULL;
@@ -319,9 +329,16 @@ gl_value_t *gl_vm_call_function(gl_function_t *function, gl_function_args_t *arg
     }
 
     gl_value_t *env = function->closure ? function->closure : gl_global_env;
+    gl_location_t loc = function->tree != NULL ? function->tree->location : (gl_location_t){0};
     ++function->chunk->active;
+    if (!gl_eval_depth_enter(loc)) {
+        --function->chunk->active;
+        gl_value_vector_destroy(&locals);
+        return NULL;
+    }
     __gl_vm_track_active = 1;
     gl_value_t *res = gl_vm_run(function->chunk, env, &locals);
+    gl_eval_depth_leave();
     gl_value_vector_destroy(&locals);
     return res;
 }
