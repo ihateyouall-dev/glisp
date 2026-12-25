@@ -17,6 +17,7 @@ typedef struct {
     size_t base;       /**< Stack index where this frame's locals begin. */
     gl_value_t *env;   /**< GL_VAL_ENV used to resolve GL_OP_GET_GLOBAL and GL_OP_EVAL_AST. */
     gl_vm_local_names_t local_names; /**< Names of live slots, for EVAL_AST. */
+    gl_value_vector_t local_envs;    /**< Lexical env that owns each live slot. */
 } gl_vm_frame_t;
 
 VECTOR_DECLARE(gl_vm_frame_t, gl_vm_frames)

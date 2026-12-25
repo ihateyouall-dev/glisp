@@ -36,6 +36,8 @@ typedef enum {
     GL_OP_VECTOR,        /**< u16 element count. Pops that many values, pushes a vector. */
     GL_OP_RETURN,        /**< No operand. Pops the top value and returns it from the frame. */
     GL_OP_EVAL_AST,      /**< u16 index into ast_nodes. Pushes gl_eval() of that node. */
+    GL_OP_PUSH_ENV,      /**< No operand. Pushes a child of the current lexical env. */
+    GL_OP_POP_ENV,       /**< No operand. Pops the lexical env pushed by PUSH_ENV. */
 } gl_op_t;
 
 VECTOR_DECLARE(uint8_t, gl_chunk_code)

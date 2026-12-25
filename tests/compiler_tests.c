@@ -485,6 +485,42 @@ static void test_fallback_set_stays_on_call_frame(void) {
     gl_vm_enabled = saved_vm;
 }
 
+static void test_closure_shares_let_mutation(void) {
+    int saved_vm = gl_vm_enabled;
+    gl_vm_enabled = 1;
+
+    gl_parser_t def = gl_make_parser(
+        "(defun fb-share () (let ((n 0)) (let ((c (lambda () (set n 5) n))) (c) n)))", "<test>");
+    gl_value_t *defined = gl_parse_and_eval(&def);
+    gl_parser_destroy(&def);
+    TEST(defined != NULL, "Define a function whose closure mutates a let binding");
+
+    gl_parser_t call = gl_make_parser("(fb-share)", "<test>");
+    gl_value_t *res = gl_parse_and_eval(&call);
+    gl_parser_destroy(&call);
+    TEST(res != NULL && gl_value_get_int(res) == 5, "Closure mutation is visible in the outer let");
+
+    gl_vm_enabled = saved_vm;
+}
+
+static void test_let_scopes_fallback_set(void) {
+    int saved_vm = gl_vm_enabled;
+    gl_vm_enabled = 1;
+
+    gl_parser_t def = gl_make_parser(
+        "(defun fb-let-scope () (progn (let ((n 0)) (set inner-cl 1)) inner-cl))", "<test>");
+    gl_value_t *defined = gl_parse_and_eval(&def);
+    gl_parser_destroy(&def);
+    TEST(defined != NULL, "Define a function that sets a new name inside let");
+
+    gl_parser_t call = gl_make_parser("(fb-let-scope)", "<test>");
+    gl_value_t *res = gl_parse_and_eval(&call);
+    gl_parser_destroy(&call);
+    TEST(res == NULL, "A set inside let does not survive the let");
+
+    gl_vm_enabled = saved_vm;
+}
+
 static void test_lambda_captures_let_local(void) {
     gl_ast_node_t *body = parse_body("((let ((a 7)) (lambda () a)))");
     int used_fallback = 0;
@@ -695,6 +731,8 @@ int main(void) {
     test_call_arg_location();
     test_fallback_sees_let_locals();
     test_fallback_set_stays_on_call_frame();
+    test_closure_shares_let_mutation();
+    test_let_scopes_fallback_set();
     test_lambda_captures_let_local();
     test_specform_falls_back();
 
