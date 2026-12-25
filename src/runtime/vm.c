@@ -245,9 +245,12 @@ static int __gl_vm_bind_params(gl_function_t *function, gl_function_args_t *argv
         gl_value_t *val = NULL;
 
         if (p->kind == GL_PARAM_REQUIRED) {
+            if (argv == NULL || arg_idx >= argc) {
+                return 0;
+            }
             val = __gl_vm_bind_argument(argv->data[arg_idx++]->val);
         } else if (p->kind == GL_PARAM_OPTIONAL) {
-            if (arg_idx < argc) {
+            if (argv != NULL && arg_idx < argc) {
                 val = __gl_vm_bind_argument(argv->data[arg_idx++]->val);
             } else if (p->default_val != NULL) {
                 val = gl_eval(p->default_val);
@@ -260,8 +263,11 @@ static int __gl_vm_bind_params(gl_function_t *function, gl_function_args_t *argv
             }
         } else {
             gl_value_t *rest = gl_value_make_nil();
-            for (size_t j = argc; j > arg_idx; --j) {
-                rest = gl_value_make_cons_raw(__gl_vm_bind_argument(argv->data[j - 1]->val), rest);
+            if (argv != NULL) {
+                for (size_t j = argc; j > arg_idx; --j) {
+                    rest =
+                        gl_value_make_cons_raw(__gl_vm_bind_argument(argv->data[j - 1]->val), rest);
+                }
             }
             val = rest;
             arg_idx = argc;

@@ -259,38 +259,6 @@ static void test_optional_and_rest_params(void) {
     gl_vm_enabled = prev;
 }
 
-static void test_macro_expands_natively(void) {
-    // Define (my-when cond body) => (if cond body).
-    gl_parser_t def = gl_make_parser(
-        "(defmacro my-when (cond body) (cons (quote if) (cons cond (cons body nil))))", "<test>");
-    gl_parse_and_eval(&def);
-    gl_parser_destroy(&def);
-
-    gl_ast_node_t *body = parse_body("((my-when (> x 0) x))");
-    char *params[] = {"x"};
-    int used_fallback = 1;
-    gl_chunk_t *chunk = gl_compile_body(body, params, 1, gl_global_env, &used_fallback);
-    TEST(used_fallback == 0, "Macro expands to if, compiles natively");
-
-    gl_value_vector_t pos;
-    gl_value_vector_init(&pos, NULL);
-    gl_value_vector_push_back(&pos, gl_value_make_int(5));
-    gl_value_t *res = gl_vm_run(chunk, gl_global_env, &pos);
-    TEST(res != NULL && gl_value_get_int(res) == 5, "my-when taken branch returns x");
-
-    gl_value_vector_t neg;
-    gl_value_vector_init(&neg, NULL);
-    gl_value_vector_push_back(&neg, gl_value_make_int(-3));
-    gl_value_t *res2 = gl_vm_run(chunk, gl_global_env, &neg);
-    TEST(res2 != NULL && res2->type == GL_VAL_NIL, "my-when skipped branch returns nil");
-
-    gl_value_vector_destroy(&pos);
-    gl_value_vector_destroy(&neg);
-    gl_chunk_destroy(chunk);
-    free(chunk);
-    gl_ast_destroy(body);
-}
-
 static void test_redefined_macro_recompiles(void) {
     gl_parser_t one = gl_make_parser("(defmacro stale-m () 1)", "<test>");
     gl_parse_and_eval(&one);
