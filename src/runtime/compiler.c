@@ -213,9 +213,35 @@ static void __gl_compile_quote(gl_compiler_t *c, gl_ast_node_t *node) {
     gl_chunk_write_u16(c->chunk, GL_OP_CONST, (uint16_t)idx, node->location);
 }
 
+// (set-global var val): always targets the outermost env frame, bypassing any
+// local shadowing. Falls back for a non-symbol name or a wrong argument count,
+// leaving validation and the constant check's diagnostic to the fallback.
+static void __gl_compile_set_global(gl_compiler_t *c, gl_ast_node_t *node) {
+    gl_ast_node_t *args = node->value.cons.cdr;
+    if (args == NULL || args->type != GL_AST_CONS) {
+        __gl_compile_fallback(c, node);
+        return;
+    }
+    gl_ast_node_t *var = args->value.cons.car;
+    gl_ast_node_t *rest = args->value.cons.cdr;
+    if (var == NULL || var->type != GL_AST_SYMBOL || rest == NULL || rest->type != GL_AST_CONS) {
+        __gl_compile_fallback(c, node);
+        return;
+    }
+    gl_ast_node_t *trailing = rest->value.cons.cdr;
+    if (trailing != NULL && trailing->type == GL_AST_CONS) {
+        __gl_compile_fallback(c, node);
+        return;
+    }
+
+    __gl_compile_expr(c, rest->value.cons.car);
+    size_t idx = gl_chunk_add_constant(c->chunk, gl_value_make_symbol(var->value.symbol));
+    gl_chunk_write_u16(c->chunk, GL_OP_SET_GLOBAL, (uint16_t)idx, node->location);
+}
+
 // A symbol-headed form is a real call unless the head is a special form
-// (if/let/while/set/progn/quote hardcoded; defun falls back via EVAL_AST), a
-// macro (expanded at compile time before the expansion is compiled), a local
+// (if/let/while/set/progn/quote/set-global hardcoded; defun falls back via
+// EVAL_AST), a macro (expanded at compile time before the expansion is compiled), a local
 // that shadows the name, or the argument count exceeds GL_OP_CALL's u8 range.
 static void __gl_compile_form(gl_compiler_t *c, gl_ast_node_t *node) {
     gl_ast_node_t *head = node->value.cons.car;
@@ -243,6 +269,10 @@ static void __gl_compile_form(gl_compiler_t *c, gl_ast_node_t *node) {
         }
         if (strcmp(head->value.symbol, "quote") == 0) {
             __gl_compile_quote(c, node);
+            return;
+        }
+        if (strcmp(head->value.symbol, "set-global") == 0) {
+            __gl_compile_set_global(c, node);
             return;
         }
 

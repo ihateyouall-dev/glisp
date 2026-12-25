@@ -202,6 +202,42 @@ static void test_progn_compiles_natively(void) {
     gl_ast_destroy(body);
 }
 
+static void test_set_global_compiles_natively(void) {
+    gl_ast_node_t *body = parse_body("((set-global sg-counter 42))");
+    int used_fallback = 1;
+    gl_chunk_t *chunk = gl_compile_body(body, NULL, 0, gl_global_env, &used_fallback);
+    TEST(used_fallback == 0, "set-global compiles natively");
+
+    gl_value_t *res = gl_vm_run(chunk, gl_global_env, NULL);
+    TEST(res != NULL && gl_value_get_int(res) == 42, "set-global leaves its value on the stack");
+
+    gl_value_t *stored = gl_env_get_var((gl_env_t *)gl_global_env->val, "sg-counter");
+    TEST(stored != NULL && gl_value_get_int(stored) == 42, "set-global updates the global env");
+
+    gl_chunk_destroy(chunk);
+    free(chunk);
+    gl_ast_destroy(body);
+}
+
+static void test_set_global_rejects_constant(void) {
+    gl_env_set_const((gl_env_t *)gl_global_env->val, "sg-const", gl_value_make_int(1));
+
+    gl_ast_node_t *body = parse_body("((set-global sg-const 2))");
+    int used_fallback = 1;
+    gl_chunk_t *chunk = gl_compile_body(body, NULL, 0, gl_global_env, &used_fallback);
+    TEST(used_fallback == 0, "set-global on a constant still compiles natively");
+
+    gl_value_t *res = gl_vm_run(chunk, gl_global_env, NULL);
+    TEST(res == NULL, "set-global on a constant fails through the VM op");
+
+    gl_value_t *stored = gl_env_get_var((gl_env_t *)gl_global_env->val, "sg-const");
+    TEST(stored != NULL && gl_value_get_int(stored) == 1, "the constant keeps its original value");
+
+    gl_chunk_destroy(chunk);
+    free(chunk);
+    gl_ast_destroy(body);
+}
+
 int main(void) {
     gl_init_memory_heap();
     gl_init_global_env();
@@ -214,6 +250,8 @@ int main(void) {
     test_while_and_set_local();
     test_quote_compiles_natively();
     test_progn_compiles_natively();
+    test_set_global_compiles_natively();
+    test_set_global_rejects_constant();
     test_specform_falls_back();
 
     gl_destroy_memory_heap();
