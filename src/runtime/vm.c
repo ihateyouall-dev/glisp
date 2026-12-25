@@ -10,6 +10,7 @@
 #include "diagnostics.h"
 #include "env.h"
 #include "eval.h"
+#include "memory.h"
 #include "utils/alloc.h"
 
 #include <stdio.h>
@@ -233,11 +234,16 @@ gl_value_t *gl_vm_call_function(gl_function_t *function, gl_function_args_t *arg
         function->chunk_used_fallback = used_fallback;
     }
 
+    // Parameters behave as copies of mutable arguments, matching the tree-walker.
+    size_t root_mark = gl_gc_root_mark();
     gl_value_vector_t locals;
     gl_value_vector_init(&locals, NULL);
     if (argv != NULL) {
         for (size_t i = 0; i < argv->size; ++i) {
-            gl_value_vector_push_back(&locals, argv->data[i]->val);
+            gl_value_t *val = argv->data[i]->val;
+            gl_value_t *bound = gl_value_is_shareable(val) ? val : gl_value_copy(val);
+            gl_gc_push_root(bound);
+            gl_value_vector_push_back(&locals, bound);
         }
     }
 
@@ -246,5 +252,6 @@ gl_value_t *gl_vm_call_function(gl_function_t *function, gl_function_args_t *arg
     gl_value_t *res = gl_vm_run(function->chunk, env, &locals);
     --function->chunk->active;
     gl_value_vector_destroy(&locals);
+    gl_gc_roots_release(root_mark);
     return res;
 }

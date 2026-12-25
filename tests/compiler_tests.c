@@ -136,6 +136,32 @@ static void test_vm_call_function(void) {
     gl_function_args_destroy(&argv);
 }
 
+static void test_vm_copies_mutable_args(void) {
+    gl_ast_node_t *body = parse_body("((push v 99) v)");
+    gl_function_params_t *par = malloc(sizeof(gl_function_params_t));
+    gl_function_params_init(par, 1, gl_function_param_free);
+    par->data[0] = gl_function_param_make("v", GL_PARAM_REQUIRED, NULL);
+    gl_value_t *fn = gl_value_make_function("pv", body, par, gl_global_env);
+    gl_function_t *func = gl_value_get_function(fn);
+
+    gl_value_t *vec = gl_value_make_vector();
+    gl_value_vector_push_back(gl_value_get_vector(vec), gl_value_make_int(1));
+
+    gl_function_args_t argv;
+    gl_function_args_init(&argv, 1, gl_function_arg_free);
+    argv.data[0] = malloc(sizeof(gl_function_arg_t));
+    argv.data[0]->val = vec;
+    argv.data[0]->location = (gl_location_t){0};
+
+    int fallback = 1;
+    gl_value_t *res = gl_vm_call_function(func, &argv, &fallback);
+    TEST(fallback == 0, "vector push compiles natively");
+    TEST(res != NULL && gl_value_get_vector(res)->size == 2, "callee sees the pushed element");
+    TEST(gl_value_get_vector(vec)->size == 1, "caller vector is unchanged");
+
+    gl_function_args_destroy(&argv);
+}
+
 static void test_macro_expands_natively(void) {
     // Define (my-when cond body) => (if cond body).
     gl_parser_t def = gl_make_parser(
@@ -307,6 +333,7 @@ int main(void) {
     test_if_multiple_alternates();
     test_let_locals();
     test_vm_call_function();
+    test_vm_copies_mutable_args();
     test_macro_expands_natively();
     test_redefined_macro_recompiles();
     test_while_and_set_local();
