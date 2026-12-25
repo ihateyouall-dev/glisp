@@ -26,6 +26,7 @@ typedef struct gl_vm_t {
     gl_value_vector_t stack;
     gl_vm_frames_t frames;
     struct gl_vm_t *prev; /**< Previously active VM, for GC root chaining. */
+    int owns_call_frame;  /**< Set when the run is a function call, so tail calls may reuse it. */
 } gl_vm_t;
 
 /** The innermost running VM, or NULL. Chained through @ref gl_vm_t.prev; all traced by memory.c. */

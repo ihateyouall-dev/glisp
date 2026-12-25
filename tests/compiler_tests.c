@@ -424,7 +424,7 @@ static void test_call_arg_location(void) {
 
     while (i < chunk->code.size) {
         uint8_t op = gl_chunk_read_u8(chunk, i);
-        if (op == GL_OP_CALL) {
+        if (op == GL_OP_CALL || op == GL_OP_TAIL_CALL) {
             gl_location_t loc =
                 gl_chunk_call_arg_location(chunk, i, 0, gl_chunk_location_at(chunk, i));
             matched = loc.column == arg->location.column;
@@ -435,7 +435,7 @@ static void test_call_arg_location(void) {
             op == GL_OP_GET_GLOBAL || op == GL_OP_GET_CALLABLE || op == GL_OP_SET_GLOBAL ||
             op == GL_OP_JUMP || op == GL_OP_JUMP_IF_FALSE || op == GL_OP_EVAL_AST) {
             i += 2;
-        } else if (op == GL_OP_CALL) {
+        } else if (op == GL_OP_CALL || op == GL_OP_TAIL_CALL) {
             i += 1;
         }
     }
@@ -522,7 +522,7 @@ static void test_call_location_is_callee(void) {
     while (i < chunk->code.size) {
         uint8_t op = gl_chunk_read_u8(chunk, i);
         gl_location_t loc = gl_chunk_location_at(chunk, i);
-        if (op == GL_OP_CALL) {
+        if (op == GL_OP_CALL || op == GL_OP_TAIL_CALL) {
             matched = loc.column == head->location.column;
             break;
         }
@@ -531,7 +531,7 @@ static void test_call_location_is_callee(void) {
             op == GL_OP_GET_GLOBAL || op == GL_OP_GET_CALLABLE || op == GL_OP_SET_GLOBAL ||
             op == GL_OP_JUMP || op == GL_OP_JUMP_IF_FALSE || op == GL_OP_EVAL_AST) {
             i += 2;
-        } else if (op == GL_OP_CALL) {
+        } else if (op == GL_OP_CALL || op == GL_OP_TAIL_CALL) {
             i += 1;
         }
     }
@@ -801,7 +801,7 @@ static void test_set_global_rejects_constant(void) {
             op == GL_OP_GET_GLOBAL || op == GL_OP_SET_GLOBAL || op == GL_OP_JUMP ||
             op == GL_OP_JUMP_IF_FALSE || op == GL_OP_EVAL_AST) {
             i += 2;
-        } else if (op == GL_OP_CALL) {
+        } else if (op == GL_OP_CALL || op == GL_OP_TAIL_CALL) {
             i += 1;
         }
     }
@@ -812,6 +812,70 @@ static void test_set_global_rejects_constant(void) {
 
     gl_value_t *stored = gl_env_get_var((gl_env_t *)gl_global_env->val, "sg-const");
     TEST(stored != NULL && gl_value_get_int(stored) == 1, "the constant keeps its original value");
+
+    gl_chunk_destroy(chunk);
+    free(chunk);
+    gl_ast_destroy(body);
+}
+
+static void test_tail_calls_reuse_frame(void) {
+    gl_parser_t def =
+        gl_make_parser("(defun tc-loop (n acc) (if (= n 0) acc (tc-loop (- n 1) (+ acc 1))))"
+                       "(defun tc-even (n) (if (= n 0) t (tc-odd (- n 1))))"
+                       "(defun tc-odd (n) (if (= n 0) nil (tc-even (- n 1))))"
+                       "(defun tc-let (n) (let ((m n)) (if (= m 0) 0 (+ 1 (tc-let (- m 1))))))",
+                       "<test>");
+    gl_parse_and_eval(&def);
+    gl_parser_destroy(&def);
+
+    int prev = gl_vm_enabled;
+    gl_vm_enabled = 1;
+
+    gl_parser_t loop = gl_make_parser("(tc-loop 300000 0)", "<test>");
+    gl_value_t *res = gl_parse_and_eval(&loop);
+    gl_parser_destroy(&loop);
+    TEST(res != NULL && gl_value_get_int(res) == 300000, "Self tail call runs in constant C stack");
+
+    gl_parser_t mutual = gl_make_parser("(tc-even 300001)", "<test>");
+    res = gl_parse_and_eval(&mutual);
+    gl_parser_destroy(&mutual);
+    TEST(res != NULL && res->type == GL_VAL_NIL, "Mutual tail calls run in constant C stack");
+
+    gl_parser_t nested = gl_make_parser("(tc-let 50)", "<test>");
+    res = gl_parse_and_eval(&nested);
+    gl_parser_destroy(&nested);
+    TEST(res != NULL && gl_value_get_int(res) == 50, "Call inside let body is not a tail call");
+
+    gl_vm_enabled = prev;
+}
+
+static void test_tail_position_opcodes(void) {
+    gl_ast_node_t *body = parse_body("((if (= x 0) (car x) (+ 1 (car x))))");
+    char *params[] = {"x"};
+    int used_fallback = 1;
+    gl_chunk_t *chunk = gl_compile_body(body, params, 1, gl_global_env, &used_fallback);
+
+    int tail = 0;
+    int plain = 0;
+    size_t i = 0;
+    while (i < chunk->code.size) {
+        uint8_t op = gl_chunk_read_u8(chunk, i++);
+        if (op == GL_OP_TAIL_CALL) {
+            ++tail;
+        } else if (op == GL_OP_CALL) {
+            ++plain;
+        }
+        if (op == GL_OP_CONST || op == GL_OP_GET_LOCAL || op == GL_OP_SET_LOCAL ||
+            op == GL_OP_GET_GLOBAL || op == GL_OP_GET_CALLABLE || op == GL_OP_SET_GLOBAL ||
+            op == GL_OP_JUMP || op == GL_OP_JUMP_IF_FALSE || op == GL_OP_EVAL_AST ||
+            op == GL_OP_BIND) {
+            i += 2;
+        } else if (op == GL_OP_CALL || op == GL_OP_TAIL_CALL) {
+            i += 1;
+        }
+    }
+    TEST(tail == 2 && used_fallback == 0, "Calls in tail position are tail calls");
+    TEST(plain == 2, "Calls in argument position stay plain calls");
 
     gl_chunk_destroy(chunk);
     free(chunk);
@@ -869,6 +933,8 @@ int main(void) {
     test_set_global_rejects_constant();
     test_zero_arg_fallback_skips_vm();
     test_compile_survives_gc();
+    test_tail_calls_reuse_frame();
+    test_tail_position_opcodes();
     test_bad_shapes_fall_back();
     test_computed_call();
     test_call_arg_location();
