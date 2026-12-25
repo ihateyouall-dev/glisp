@@ -1,0 +1,48 @@
+;;; vm_smoke.lisp - Smoke coverage for the bytecode VM.
+
+(defun add2 (x)
+  "Returns X plus 2."
+  (+ x 2))
+(assert (= (add2 40) 42))
+
+(defun choose (x)
+  (if (> x 0) 1 2))
+(assert (= (choose 3) 1))
+(assert (= (choose -1) 2))
+
+(defun locals ()
+  (let ((a 1) (b 2))
+    (+ a b)))
+(assert (= (locals) 3))
+
+(defun loop-to-5 ()
+  (let ((i 0))
+    (while (< i 5)
+      (set i (+ i 1)))
+    i))
+(assert (= (loop-to-5) 5))
+
+(defmacro vm-when (c b)
+  (cons (quote if) (cons c (cons b nil))))
+(defun guarded (x)
+  (vm-when (> x 0) x))
+(assert (= (guarded 4) 4))
+
+(defun make-adder (n)
+  (lambda (x) (+ x n)))
+(assert (= ((make-adder 10) 5) 15))
+
+(defun rest-len (&rest xs)
+  (len xs))
+(assert (= (rest-len 1 2 3) 3))
+
+(set-global vm-counter 0)
+(defun bump ()
+  (set-global vm-counter (+ vm-counter 1)))
+(bump)
+(assert (= vm-counter 1))
+
+(pragma gc-collect)
+(assert (= (add2 1) 3))
+
+(println "vm_smoke ok")
