@@ -177,6 +177,8 @@ Current limitations of `--vm`:
   same place the tree-walker uses.
 - A compiled call reports argument errors at the argument, the same place the
   tree-walker uses.
+- A compiled call reports errors at the callee, the same place the tree-walker
+  uses.
 
 The flag is experimental. The tree-walker remains the default and is unaffected
 when `--vm` is not given.

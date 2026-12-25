@@ -404,7 +404,7 @@ static void __gl_compile_form(gl_compiler_t *c, gl_ast_node_t *node) {
         if (global != NULL && !is_special &&
             __gl_compiler_resolve_local(c, head->value.symbol) < 0 &&
             gl_ast_cons_length(args) <= 255) {
-            __gl_compile_call(c, head, args, node->location);
+            __gl_compile_call(c, head, args, head->location);
             return;
         }
     } else if (head != NULL && gl_ast_cons_length(node->value.cons.cdr) <= 255) {
