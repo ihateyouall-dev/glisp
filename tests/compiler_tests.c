@@ -605,13 +605,13 @@ static void test_let_star_inside_let(void) {
 }
 
 static void test_fallback_sees_let_locals(void) {
-    gl_ast_node_t *body = parse_body("((let ((a 1)) (let* ((b a)) b)))");
+    gl_ast_node_t *body = parse_body("((let ((a 1)) (set fb-global a)))");
     int used_fallback = 0;
     gl_chunk_t *chunk = gl_compile_body(body, NULL, 0, gl_global_env, &used_fallback);
-    TEST(used_fallback == 1, "let* still falls back");
+    TEST(used_fallback == 1, "A global set still falls back");
 
     gl_value_t *res = gl_vm_run(chunk, gl_global_env, NULL);
-    TEST(res != NULL && gl_value_get_int(res) == 1, "Fallback let* reads a compiled let binding");
+    TEST(res != NULL && gl_value_get_int(res) == 1, "Fallback set reads a compiled let binding");
 
     gl_chunk_destroy(chunk);
     free(chunk);
