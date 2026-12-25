@@ -54,3 +54,14 @@ gl_value_t *gl_call_function(gl_location_t loc, gl_value_t *func_val, gl_functio
  * returned unchanged and *did_expand is set to 0.
  */
 gl_value_t *gl_macro_expand_value(gl_value_t *form, gl_location_t loc, int *did_expand);
+
+/**
+ * Expands one macro call from an AST node and returns the expanded AST.
+ *
+ * HEAD is the symbol call node (used for location and expansion caching).
+ * BODY is the cdr of the form (the unevaluated argument list). The expansion
+ * is owned by HEAD and is freed when HEAD is destroyed.
+ * Returns NULL on error after a diagnostic has been reported.
+ */
+gl_ast_node_t *gl_macro_expand_ast_once(gl_value_t *macro_val, gl_ast_node_t *head,
+                                        gl_ast_node_t *body);

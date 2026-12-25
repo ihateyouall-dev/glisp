@@ -1,6 +1,7 @@
 #include "parser.h"
 #include "runtime/compiler.h"
 #include "runtime/env.h"
+#include "runtime/eval.h"
 #include "runtime/memory.h"
 #include "runtime/vm.h"
 #include "test.h"
@@ -109,6 +110,53 @@ static void test_vm_call_function(void) {
     gl_function_args_destroy(&argv);
 }
 
+static void test_macro_expands_natively(void) {
+    // Define (my-when cond body) => (if cond body).
+    gl_parser_t def = gl_make_parser(
+        "(defmacro my-when (cond body) (cons (quote if) (cons cond (cons body nil))))", "<test>");
+    gl_parse_and_eval(&def);
+    gl_parser_destroy(&def);
+
+    gl_ast_node_t *body = parse_body("((my-when (> x 0) x))");
+    char *params[] = {"x"};
+    int used_fallback = 1;
+    gl_chunk_t *chunk = gl_compile_body(body, params, 1, gl_global_env, &used_fallback);
+    TEST(used_fallback == 0, "Macro expands to if, compiles natively");
+
+    gl_value_vector_t pos;
+    gl_value_vector_init(&pos, NULL);
+    gl_value_vector_push_back(&pos, gl_value_make_int(5));
+    gl_value_t *res = gl_vm_run(chunk, gl_global_env, &pos);
+    TEST(res != NULL && gl_value_get_int(res) == 5, "my-when taken branch returns x");
+
+    gl_value_vector_t neg;
+    gl_value_vector_init(&neg, NULL);
+    gl_value_vector_push_back(&neg, gl_value_make_int(-3));
+    gl_value_t *res2 = gl_vm_run(chunk, gl_global_env, &neg);
+    TEST(res2 != NULL && res2->type == GL_VAL_NIL, "my-when skipped branch returns nil");
+
+    gl_value_vector_destroy(&pos);
+    gl_value_vector_destroy(&neg);
+    gl_chunk_destroy(chunk);
+    free(chunk);
+    gl_ast_destroy(body);
+}
+
+static void test_while_and_set_local(void) {
+    // (let ((i 0)) (while (< i 5) (set i (+ i 1))) i) => 5
+    gl_ast_node_t *body = parse_body("((let ((i 0)) (while (< i 5) (set i (+ i 1))) i))");
+    int used_fallback = 1;
+    gl_chunk_t *chunk = gl_compile_body(body, NULL, 0, gl_global_env, &used_fallback);
+    TEST(used_fallback == 0, "while/set-local/let compile natively");
+
+    gl_value_t *res = gl_vm_run(chunk, gl_global_env, NULL);
+    TEST(res != NULL && gl_value_get_int(res) == 5, "while counting loop reaches 5");
+
+    gl_chunk_destroy(chunk);
+    free(chunk);
+    gl_ast_destroy(body);
+}
+
 static void test_specform_falls_back(void) {
     gl_ast_node_t *body = parse_body("((quote (1 2 3)))");
     int used_fallback = 0;
@@ -134,6 +182,8 @@ int main(void) {
     test_if_both_branches();
     test_let_locals();
     test_vm_call_function();
+    test_macro_expands_natively();
+    test_while_and_set_local();
     test_specform_falls_back();
 
     gl_destroy_memory_heap();

@@ -473,6 +473,11 @@ static gl_ast_node_t *__gl_macro_expansion(gl_value_t *macro_val, gl_ast_node_t 
     return expansion;
 }
 
+gl_ast_node_t *gl_macro_expand_ast_once(gl_value_t *macro_val, gl_ast_node_t *head,
+                                        gl_ast_node_t *body) {
+    return __gl_macro_expansion(macro_val, head, body);
+}
+
 // Evaluates NODE in tail position. A call to a user function replaces the
 // current call frame instead of stacking a new one, and the core forms that
 // only select one of their sub-expressions are looked through, so a recursion
