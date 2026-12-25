@@ -339,6 +339,7 @@ gl_chunk_t *gl_compile_body(gl_ast_node_t *body, char **params, size_t param_cou
                             int *used_fallback) {
     gl_chunk_t *chunk = gl_xmalloc(sizeof(gl_chunk_t));
     gl_chunk_init(chunk);
+    chunk->macro_epoch = gl_macro_epoch;
 
     gl_compiler_t c = {.chunk = chunk, .env = env, .used_fallback = 0};
     c.locals = NULL;

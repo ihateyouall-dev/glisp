@@ -338,9 +338,16 @@ int gl_env_has_local_var_hashed(gl_env_t *env, const char *sym, uint64_t hash) {
     return gl_value_table_get_hashed(env->variables, sym, hash) != NULL;
 }
 
+uint64_t gl_macro_epoch = 0;
+
 void gl_env_set_fun(gl_env_t *env, const char *sym, gl_value_t *val) {
     assert(val->type == GL_VAL_BUILTIN || val->type == GL_VAL_FUNCTION ||
            val->type == GL_VAL_SPFORM || val->type == GL_VAL_MACRO);
+    // A macro changing under a name invalidates every chunk that expanded or resolved it.
+    gl_value_t *old = gl_env_get_callable(env, sym);
+    if (val->type == GL_VAL_MACRO || (old != NULL && old->type == GL_VAL_MACRO)) {
+        ++gl_macro_epoch;
+    }
     gl_value_table_insert(__gl_env_functions(env), sym, val);
 }
 
