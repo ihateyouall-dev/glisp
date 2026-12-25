@@ -384,6 +384,40 @@ static void test_computed_call(void) {
     gl_ast_destroy(body);
 }
 
+static void test_call_arg_location(void) {
+    gl_ast_node_t *body = parse_body("((nth 1 0))");
+    gl_ast_node_t *arg = body->value.cons.car->value.cons.cdr;
+    int used_fallback = 1;
+    gl_chunk_t *chunk = gl_compile_body(body, NULL, 0, gl_global_env, &used_fallback);
+    size_t i = 0;
+    int matched = 0;
+
+    while (i < chunk->code.size) {
+        uint8_t op = gl_chunk_read_u8(chunk, i);
+        if (op == GL_OP_CALL) {
+            gl_location_t loc =
+                gl_chunk_call_arg_location(chunk, i, 0, gl_chunk_location_at(chunk, i));
+            matched = loc.column == arg->location.column;
+            break;
+        }
+        ++i;
+        if (op == GL_OP_CONST || op == GL_OP_GET_LOCAL || op == GL_OP_SET_LOCAL ||
+            op == GL_OP_GET_GLOBAL || op == GL_OP_GET_CALLABLE || op == GL_OP_SET_GLOBAL ||
+            op == GL_OP_JUMP || op == GL_OP_JUMP_IF_FALSE || op == GL_OP_EVAL_AST) {
+            i += 2;
+        } else if (op == GL_OP_CALL) {
+            i += 1;
+        }
+    }
+
+    TEST(used_fallback == 0, "nth call compiles natively");
+    TEST(matched, "Call argument errors point at the argument");
+
+    gl_chunk_destroy(chunk);
+    free(chunk);
+    gl_ast_destroy(body);
+}
+
 static void test_specform_falls_back(void) {
     gl_ast_node_t *body = parse_body("((let* ((a 1) (b a)) b))");
     int used_fallback = 0;
@@ -572,6 +606,7 @@ int main(void) {
     test_zero_arg_fallback_skips_vm();
     test_bad_shapes_fall_back();
     test_computed_call();
+    test_call_arg_location();
     test_specform_falls_back();
 
     gl_destroy_memory_heap();
