@@ -200,8 +200,21 @@ static void __gl_compile_call(gl_compiler_t *c, gl_ast_node_t *head, gl_ast_node
     gl_chunk_write_u8(c->chunk, GL_OP_CALL, argc, loc);
 }
 
+// (quote x): x is already known at compile time — push it as a constant.
+// Falls back for 0 or 2+ arguments so the tree-walker can report the error.
+static void __gl_compile_quote(gl_compiler_t *c, gl_ast_node_t *node) {
+    gl_ast_node_t *args = node->value.cons.cdr;
+    if (args == NULL || args->type != GL_AST_CONS ||
+        (args->value.cons.cdr != NULL && args->value.cons.cdr->type == GL_AST_CONS)) {
+        __gl_compile_fallback(c, node);
+        return;
+    }
+    size_t idx = gl_chunk_add_constant(c->chunk, gl_value_from_ast(args->value.cons.car));
+    gl_chunk_write_u16(c->chunk, GL_OP_CONST, (uint16_t)idx, node->location);
+}
+
 // A symbol-headed form is a real call unless the head is a special form
-// (if/let/while/set hardcoded; "quote", "defun" fall back via EVAL_AST), a
+// (if/let/while/set/progn/quote hardcoded; defun falls back via EVAL_AST), a
 // macro (expanded at compile time before the expansion is compiled), a local
 // that shadows the name, or the argument count exceeds GL_OP_CALL's u8 range.
 static void __gl_compile_form(gl_compiler_t *c, gl_ast_node_t *node) {
@@ -222,6 +235,14 @@ static void __gl_compile_form(gl_compiler_t *c, gl_ast_node_t *node) {
         }
         if (strcmp(head->value.symbol, "set") == 0) {
             __gl_compile_set(c, node);
+            return;
+        }
+        if (strcmp(head->value.symbol, "progn") == 0) {
+            __gl_compile_progn(c, node->value.cons.cdr, node->location);
+            return;
+        }
+        if (strcmp(head->value.symbol, "quote") == 0) {
+            __gl_compile_quote(c, node);
             return;
         }
 
