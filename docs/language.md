@@ -167,8 +167,9 @@ Current limitations of `--vm`:
 
 - Functions with `&optional` or `&rest` parameters always fall back to the
   tree-walker; only functions with required parameters are compiled.
-- A function whose body uses an unsupported form (see above) and also has
-  parameters is run entirely by the tree-walker for that call.
+- A function whose body uses an unsupported form (see above) is run entirely
+  by the tree-walker for that call. Fallback forms cannot see parameters or
+  `let` locals, which the VM keeps on its own stack.
 - Tail-call elimination is not performed by the VM; the C stack still grows with
   recursive calls.
 
