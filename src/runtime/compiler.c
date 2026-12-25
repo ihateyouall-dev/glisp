@@ -260,7 +260,7 @@ static void __gl_compile_set_global(gl_compiler_t *c, gl_ast_node_t *node) {
 
     __gl_compile_expr(c, rest->value.cons.car);
     size_t idx = gl_chunk_add_constant(c->chunk, gl_value_make_symbol(var->value.symbol));
-    gl_chunk_write_u16(c->chunk, GL_OP_SET_GLOBAL, (uint16_t)idx, node->location);
+    gl_chunk_write_u16(c->chunk, GL_OP_SET_GLOBAL, (uint16_t)idx, var->location);
 }
 
 // A symbol-headed form is a real call unless the head is a special form
