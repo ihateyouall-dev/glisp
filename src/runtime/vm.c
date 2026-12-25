@@ -177,6 +177,35 @@ static gl_value_t *__gl_vm_dispatch(gl_vm_t *vm) {
             gl_value_vector_push_back(&vm->stack, res);
             break;
         }
+        case GL_OP_ARRAY: {
+            uint16_t n = gl_chunk_read_u16(chunk, frame->ip);
+            frame->ip += 2;
+            gl_value_array_t *arr = gl_xmalloc(sizeof(gl_value_array_t));
+            gl_value_array_init(arr, n, NULL);
+            for (size_t i = 0; i < n; ++i) {
+                arr->data[n - 1 - i] = *gl_value_vector_at(&vm->stack, vm->stack.size - 1 - i);
+            }
+            for (size_t i = 0; i < n; ++i) {
+                gl_value_vector_pop_back(&vm->stack);
+            }
+            gl_value_vector_push_back(&vm->stack, gl_value_make_array_from(arr));
+            break;
+        }
+        case GL_OP_VECTOR: {
+            uint16_t n = gl_chunk_read_u16(chunk, frame->ip);
+            frame->ip += 2;
+            gl_value_vector_t *vec = gl_xmalloc(sizeof(gl_value_vector_t));
+            gl_value_vector_init(vec, NULL);
+            for (size_t i = 0; i < n; ++i) {
+                gl_value_vector_push_back(vec,
+                                          *gl_value_vector_at(&vm->stack, vm->stack.size - n + i));
+            }
+            for (size_t i = 0; i < n; ++i) {
+                gl_value_vector_pop_back(&vm->stack);
+            }
+            gl_value_vector_push_back(&vm->stack, gl_value_make_vector_from(vec));
+            break;
+        }
         case GL_OP_RETURN:
             return gl_value_vector_pop_back(&vm->stack);
         case GL_OP_EVAL_AST: {
