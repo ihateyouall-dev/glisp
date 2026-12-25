@@ -448,6 +448,69 @@ static void test_call_arg_location(void) {
     gl_ast_destroy(body);
 }
 
+static void test_for_compiles_natively(void) {
+    gl_ast_node_t *body = parse_body("((let ((s 0)) (for (x '(1 2 3)) (set s (+ s x))) s))");
+    int used_fallback = 1;
+    gl_chunk_t *chunk = gl_compile_body(body, NULL, 0, gl_global_env, &used_fallback);
+    TEST(used_fallback == 0, "for inside let compiles natively");
+
+    gl_value_t *res = gl_vm_run(chunk, gl_global_env, NULL);
+    TEST(res != NULL && gl_value_get_int(res) == 6, "for over a list sees the surrounding let");
+
+    gl_chunk_destroy(chunk);
+    free(chunk);
+    gl_ast_destroy(body);
+}
+
+static void test_for_walks_array_vector_string(void) {
+    gl_ast_node_t *array_body =
+        parse_body("((let ((s 0)) (for (x (array 1 2 3)) (set s (+ s x))) s))");
+    int used_fallback = 1;
+    gl_chunk_t *chunk = gl_compile_body(array_body, NULL, 0, gl_global_env, &used_fallback);
+    TEST(used_fallback == 0, "for over an array compiles natively");
+    gl_value_t *res = gl_vm_run(chunk, gl_global_env, NULL);
+    TEST(res != NULL && gl_value_get_int(res) == 6, "for over an array sums its elements");
+    gl_chunk_destroy(chunk);
+    free(chunk);
+    gl_ast_destroy(array_body);
+
+    gl_ast_node_t *vector_body =
+        parse_body("((let ((s 0)) (for (x (vector 4 5 6)) (set s (+ s x))) s))");
+    used_fallback = 1;
+    chunk = gl_compile_body(vector_body, NULL, 0, gl_global_env, &used_fallback);
+    TEST(used_fallback == 0, "for over a vector compiles natively");
+    res = gl_vm_run(chunk, gl_global_env, NULL);
+    TEST(res != NULL && gl_value_get_int(res) == 15, "for over a vector sums its elements");
+    gl_chunk_destroy(chunk);
+    free(chunk);
+    gl_ast_destroy(vector_body);
+
+    gl_ast_node_t *string_body = parse_body("((let ((n 0)) (for (c \"ab\") (set n (+ n 1))) n))");
+    used_fallback = 1;
+    chunk = gl_compile_body(string_body, NULL, 0, gl_global_env, &used_fallback);
+    TEST(used_fallback == 0, "for over a string compiles natively");
+    res = gl_vm_run(chunk, gl_global_env, NULL);
+    TEST(res != NULL && gl_value_get_int(res) == 2, "for over a string counts its characters");
+    gl_chunk_destroy(chunk);
+    free(chunk);
+    gl_ast_destroy(string_body);
+}
+
+static void test_for_inside_while_reuses_slots(void) {
+    gl_ast_node_t *body = parse_body(
+        "((let ((i 0) (s 0)) (while (< i 2) (for (x '(1 2)) (set s (+ s x))) (set i (+ i 1))) s))");
+    int used_fallback = 1;
+    gl_chunk_t *chunk = gl_compile_body(body, NULL, 0, gl_global_env, &used_fallback);
+    TEST(used_fallback == 0, "for inside while compiles natively");
+
+    gl_value_t *res = gl_vm_run(chunk, gl_global_env, NULL);
+    TEST(res != NULL && gl_value_get_int(res) == 6, "for inside while rebinds each iteration");
+
+    gl_chunk_destroy(chunk);
+    free(chunk);
+    gl_ast_destroy(body);
+}
+
 static void test_specform_falls_back(void) {
     gl_ast_node_t *body = parse_body("((let* ((a 1) (b a)) b))");
     int used_fallback = 0;
@@ -638,6 +701,9 @@ int main(void) {
     test_bad_shapes_fall_back();
     test_computed_call();
     test_call_arg_location();
+    test_for_compiles_natively();
+    test_for_walks_array_vector_string();
+    test_for_inside_while_reuses_slots();
     test_specform_falls_back();
 
     gl_destroy_memory_heap();

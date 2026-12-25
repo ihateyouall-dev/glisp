@@ -15,6 +15,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 VECTOR_DEFINE(gl_vm_frame_t, gl_vm_frames)
 
@@ -55,6 +56,84 @@ static gl_value_t *__gl_vm_resolve_callable(gl_value_t *env, gl_value_t *sym_val
         gl_diagnostic_report_error(gl_make_error(GL_SYMBOL_ERROR, GL_ERROR, loc, buf));
     }
     return res;
+}
+
+// Arrays and vectors are snapshotted so the body can grow or shrink them.
+static int __gl_vm_iter_prep(gl_vm_t *vm, gl_location_t loc) {
+    gl_value_t *val = *gl_value_vector_at(&vm->stack, vm->stack.size - 1);
+    if (val->type == GL_VAL_NIL || val->type == GL_VAL_CONS || val->type == GL_VAL_STRING) {
+        return 1;
+    }
+    if (val->type != GL_VAL_ARRAY && val->type != GL_VAL_VECTOR) {
+        gl_diagnostic_report_error(
+            gl_make_error(GL_TYPE_ERROR, GL_ERROR, loc,
+                          "Expected a collection (list, array, vector, or string) in for form"));
+        return 0;
+    }
+
+    gl_value_t *snapshot = gl_value_make_vector();
+    gl_value_vector_push_back(&vm->stack, snapshot);
+    gl_value_vector_t *elems = gl_value_get_vector(snapshot);
+    if (val->type == GL_VAL_ARRAY) {
+        gl_value_array_t *arr = gl_value_get_array(val);
+        for (size_t i = 0; i < arr->size; ++i) {
+            gl_value_vector_push_back(elems, gl_value_copy(arr->data[i]));
+        }
+    } else {
+        gl_value_vector_t *vec = gl_value_get_vector(val);
+        for (size_t i = 0; i < vec->size; ++i) {
+            gl_value_vector_push_back(elems, gl_value_copy(*gl_value_vector_at(vec, i)));
+        }
+    }
+    gl_value_vector_pop_back(&vm->stack);
+    gl_value_vector_pop_back(&vm->stack);
+    gl_value_vector_push_back(&vm->stack, snapshot);
+    return 1;
+}
+
+// Returns 1 after pushing the next element, 0 when the walk is done, -1 on error.
+static int __gl_vm_iter_next(gl_vm_t *vm, gl_vm_frame_t *frame, uint16_t idx_slot,
+                             gl_location_t loc) {
+    size_t cursor_idx = frame->base + idx_slot - 1;
+    size_t index_idx = frame->base + idx_slot;
+    gl_value_t *cursor = *gl_value_vector_at(&vm->stack, cursor_idx);
+
+    if (cursor->type == GL_VAL_NIL) {
+        return 0;
+    }
+    if (cursor->type == GL_VAL_CONS) {
+        gl_value_cons_t *cons = cursor->val;
+        gl_value_t *cdr = cons->cdr != NULL ? cons->cdr : gl_value_make_nil();
+        gl_value_vector_push_back(&vm->stack, gl_value_copy(cons->car));
+        *gl_value_vector_at(&vm->stack, cursor_idx) = cdr;
+        return 1;
+    }
+    if (cursor->type == GL_VAL_VECTOR) {
+        gl_value_vector_t *vec = gl_value_get_vector(cursor);
+        int64_t i = gl_value_get_int(*gl_value_vector_at(&vm->stack, index_idx));
+        if (i < 0 || (size_t)i >= vec->size) {
+            return 0;
+        }
+        gl_value_vector_push_back(&vm->stack, gl_value_copy(*gl_value_vector_at(vec, (size_t)i)));
+        *gl_value_vector_at(&vm->stack, index_idx) = gl_value_make_int(i + 1);
+        return 1;
+    }
+    if (cursor->type == GL_VAL_STRING) {
+        const char *s = gl_value_get_string(cursor);
+        size_t slen = strlen(s);
+        int64_t i = gl_value_get_int(*gl_value_vector_at(&vm->stack, index_idx));
+        if (i < 0 || (size_t)i >= slen) {
+            return 0;
+        }
+        char ch_buf[2] = {s[i], 0};
+        gl_value_vector_push_back(&vm->stack, gl_value_make_string(ch_buf));
+        *gl_value_vector_at(&vm->stack, index_idx) = gl_value_make_int(i + 1);
+        return 1;
+    }
+
+    gl_diagnostic_report_error(
+        gl_make_error(GL_TYPE_ERROR, GL_ERROR, loc, "Cannot iterate over improper list"));
+    return -1;
 }
 
 // Runs the top frame of VM to its GL_OP_RETURN. Returns NULL on error.
@@ -230,6 +309,25 @@ static gl_value_t *__gl_vm_dispatch(gl_vm_t *vm) {
                 return NULL;
             }
             gl_value_vector_push_back(&vm->stack, res);
+            break;
+        }
+        case GL_OP_ITER_PREP:
+            if (!__gl_vm_iter_prep(vm, loc)) {
+                return NULL;
+            }
+            break;
+        case GL_OP_ITER_NEXT: {
+            uint16_t idx_slot = gl_chunk_read_u16(chunk, frame->ip);
+            frame->ip += 2;
+            uint16_t target = gl_chunk_read_u16(chunk, frame->ip);
+            frame->ip += 2;
+            int step = __gl_vm_iter_next(vm, frame, idx_slot, loc);
+            if (step < 0) {
+                return NULL;
+            }
+            if (step == 0) {
+                frame->ip = target;
+            }
             break;
         }
         }

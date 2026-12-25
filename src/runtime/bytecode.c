@@ -78,6 +78,13 @@ size_t gl_chunk_write_u8(gl_chunk_t *chunk, gl_op_t op, uint8_t operand, gl_loca
     return instr_offset;
 }
 
+size_t gl_chunk_emit_u16(gl_chunk_t *chunk, uint16_t operand) {
+    size_t operand_offset = chunk->code.size;
+    gl_chunk_code_push_back(&chunk->code, (uint8_t)(operand >> 8));
+    gl_chunk_code_push_back(&chunk->code, (uint8_t)(operand & 0xFF));
+    return operand_offset;
+}
+
 void gl_chunk_patch_u16(gl_chunk_t *chunk, size_t operand_offset, uint16_t value) {
     assert(operand_offset + 1 < chunk->code.size);
     *gl_chunk_code_at(&chunk->code, operand_offset) = (uint8_t)(value >> 8);
