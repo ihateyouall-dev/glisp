@@ -177,6 +177,8 @@ Current limitations of `--vm`:
   recursive calls.
 - A compiled `set-global` reports a constant error at the variable name, the
   same place the tree-walker uses.
+- A compiled call reports argument errors at the argument, the same place the
+  tree-walker uses.
 
 The flag is experimental. The tree-walker remains the default and is unaffected
 when `--vm` is not given.

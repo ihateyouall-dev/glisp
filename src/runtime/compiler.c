@@ -232,7 +232,8 @@ static void __gl_compile_call(gl_compiler_t *c, gl_ast_node_t *head, gl_ast_node
         __gl_compile_expr(c, cur->value.cons.car);
         ++argc;
     }
-    gl_chunk_write_u8(c->chunk, GL_OP_CALL, argc, loc);
+    size_t call_offset = gl_chunk_write_u8(c->chunk, GL_OP_CALL, argc, loc);
+    gl_chunk_add_call_site(c->chunk, call_offset, args, argc);
 }
 
 // (quote x): x is already known at compile time — push it as a constant.

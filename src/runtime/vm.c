@@ -174,7 +174,8 @@ static gl_value_t *__gl_vm_dispatch(gl_vm_t *vm) {
                 gl_value_t *val = gl_value_vector_pop_back(&vm->stack);
                 gl_function_arg_t *arg = gl_xmalloc(sizeof(gl_function_arg_t));
                 arg->val = val;
-                arg->location = loc;
+                arg->location =
+                    gl_chunk_call_arg_location(chunk, instr_offset, (uint8_t)(argc - 1 - i), loc);
                 argv.data[argc - 1 - i] = arg;
             }
             gl_value_t *callee = gl_value_vector_pop_back(&vm->stack);

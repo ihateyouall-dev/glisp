@@ -10,12 +10,16 @@
 VECTOR_DEFINE(uint8_t, gl_chunk_code)
 VECTOR_DEFINE(gl_ast_node_t *, gl_chunk_ast_nodes)
 VECTOR_DEFINE(gl_chunk_line_run_t, gl_chunk_line_runs)
+VECTOR_DEFINE(gl_location_t, gl_chunk_arg_locs)
+VECTOR_DEFINE(gl_chunk_call_site_t, gl_chunk_call_sites)
 
 void gl_chunk_init(gl_chunk_t *chunk) {
     gl_chunk_code_init(&chunk->code, NULL);
     gl_value_vector_init(&chunk->constants, NULL);
     gl_chunk_ast_nodes_init(&chunk->ast_nodes, NULL);
     gl_chunk_line_runs_init(&chunk->lines, NULL);
+    gl_chunk_arg_locs_init(&chunk->arg_locs, NULL);
+    gl_chunk_call_sites_init(&chunk->call_sites, NULL);
     chunk->macro_epoch = 0;
     chunk->active = 0;
 }
@@ -25,6 +29,8 @@ void gl_chunk_destroy(gl_chunk_t *chunk) {
     gl_value_vector_destroy(&chunk->constants);
     gl_chunk_ast_nodes_destroy(&chunk->ast_nodes);
     gl_chunk_line_runs_destroy(&chunk->lines);
+    gl_chunk_arg_locs_destroy(&chunk->arg_locs);
+    gl_chunk_call_sites_destroy(&chunk->call_sites);
 }
 
 size_t gl_chunk_add_constant(gl_chunk_t *chunk, gl_value_t *val) {
@@ -100,4 +106,32 @@ gl_location_t gl_chunk_location_at(gl_chunk_t *chunk, size_t offset) {
         best = run;
     }
     return best->location;
+}
+
+void gl_chunk_add_call_site(gl_chunk_t *chunk, size_t offset, gl_ast_node_t *args, uint8_t argc) {
+    size_t loc_start = chunk->arg_locs.size;
+    gl_ast_node_t *cur = args;
+
+    for (uint8_t i = 0; i < argc; ++i) {
+        gl_location_t loc = cur != NULL ? cur->location : (gl_location_t){0};
+        gl_chunk_arg_locs_push_back(&chunk->arg_locs, loc);
+        if (cur != NULL && cur->type == GL_AST_CONS) {
+            cur = cur->value.cons.cdr;
+        }
+    }
+
+    gl_chunk_call_sites_push_back(
+        &chunk->call_sites,
+        (gl_chunk_call_site_t){.offset = offset, .loc_start = loc_start, .argc = argc});
+}
+
+gl_location_t gl_chunk_call_arg_location(gl_chunk_t *chunk, size_t offset, uint8_t index,
+                                         gl_location_t fallback) {
+    for (size_t i = 0; i < chunk->call_sites.size; ++i) {
+        gl_chunk_call_site_t *site = gl_chunk_call_sites_at(&chunk->call_sites, i);
+        if (site->offset == offset && index < site->argc) {
+            return *gl_chunk_arg_locs_at(&chunk->arg_locs, site->loc_start + index);
+        }
+    }
+    return fallback;
 }

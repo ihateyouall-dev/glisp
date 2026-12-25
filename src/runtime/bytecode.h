@@ -47,6 +47,16 @@ typedef struct {
 } gl_chunk_line_run_t;
 
 VECTOR_DECLARE(gl_chunk_line_run_t, gl_chunk_line_runs)
+VECTOR_DECLARE(gl_location_t, gl_chunk_arg_locs)
+
+/** Argument locations for one compiled CALL, keyed by the instruction offset. */
+typedef struct {
+    size_t offset;    /**< Byte offset of the CALL instruction. */
+    size_t loc_start; /**< Index of the first argument location in arg_locs. */
+    uint8_t argc;     /**< Number of argument locations stored for this call. */
+} gl_chunk_call_site_t;
+
+VECTOR_DECLARE(gl_chunk_call_site_t, gl_chunk_call_sites)
 
 /**
  * A compiled function body: instruction bytes, the constants and AST
@@ -59,6 +69,8 @@ typedef struct gl_chunk_t {
     gl_value_vector_t constants;
     gl_chunk_ast_nodes_t ast_nodes;
     gl_chunk_line_runs_t lines;
+    gl_chunk_arg_locs_t arg_locs;
+    gl_chunk_call_sites_t call_sites;
     uint64_t macro_epoch; /**< gl_macro_epoch when the chunk was compiled. */
     size_t active;        /**< Number of runs of this chunk in progress. */
 } gl_chunk_t;
@@ -89,3 +101,13 @@ uint16_t gl_chunk_read_u16(gl_chunk_t *chunk, size_t offset);
 
 /** Returns the location of the run covering @p offset. The chunk must be non-empty. */
 gl_location_t gl_chunk_location_at(gl_chunk_t *chunk, size_t offset);
+
+/** Records argument locations for the CALL at @p offset. */
+void gl_chunk_add_call_site(gl_chunk_t *chunk, size_t offset, gl_ast_node_t *args, uint8_t argc);
+
+/**
+ * Returns the location of argument @p index for the CALL at @p offset.
+ * Hand-written chunks have no call sites, so @p fallback is returned then.
+ */
+gl_location_t gl_chunk_call_arg_location(gl_chunk_t *chunk, size_t offset, uint8_t index,
+                                         gl_location_t fallback);
