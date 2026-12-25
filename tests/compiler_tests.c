@@ -257,6 +257,41 @@ static void test_zero_arg_fallback_skips_vm(void) {
     TEST(func->chunk == NULL, "fallback chunk is not cached");
 }
 
+static void test_bad_shapes_fall_back(void) {
+    gl_ast_node_t *set_body = parse_body("((set x 1 2))");
+    char *params[] = {"x"};
+    int used_fallback = 0;
+    gl_chunk_t *chunk = gl_compile_body(set_body, params, 1, gl_global_env, &used_fallback);
+    TEST(used_fallback == 1, "set with extra arguments falls back");
+    gl_chunk_destroy(chunk);
+    free(chunk);
+    gl_ast_destroy(set_body);
+
+    gl_ast_node_t *let_body = parse_body("((let ((x 1 2)) x))");
+    used_fallback = 0;
+    chunk = gl_compile_body(let_body, NULL, 0, gl_global_env, &used_fallback);
+    TEST(used_fallback == 1, "let binding with extra values falls back");
+    gl_chunk_destroy(chunk);
+    free(chunk);
+    gl_ast_destroy(let_body);
+
+    gl_ast_node_t *const_body = parse_body("((let ((t 1)) t))");
+    used_fallback = 0;
+    chunk = gl_compile_body(const_body, NULL, 0, gl_global_env, &used_fallback);
+    TEST(used_fallback == 1, "let binding of a constant falls back");
+    gl_chunk_destroy(chunk);
+    free(chunk);
+    gl_ast_destroy(const_body);
+
+    gl_ast_node_t *if_body = parse_body("((if t 1 . 2))");
+    used_fallback = 0;
+    chunk = gl_compile_body(if_body, NULL, 0, gl_global_env, &used_fallback);
+    TEST(used_fallback == 1, "improper if falls back");
+    gl_chunk_destroy(chunk);
+    free(chunk);
+    gl_ast_destroy(if_body);
+}
+
 static void test_specform_falls_back(void) {
     gl_ast_node_t *body = parse_body("((let* ((a 1) (b a)) b))");
     int used_fallback = 0;
@@ -387,6 +422,7 @@ int main(void) {
     test_undefined_call_reports_function();
     test_set_global_rejects_constant();
     test_zero_arg_fallback_skips_vm();
+    test_bad_shapes_fall_back();
     test_specform_falls_back();
 
     gl_destroy_memory_heap();
