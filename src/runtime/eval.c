@@ -958,6 +958,13 @@ static gl_value_t *__gl_eval_list(gl_ast_node_t *node, gl_value_t *func_val) {
         gl_call_stack_push_call(func_val, func_node);
 
         if (gl_vm_enabled) {
+            // Bind params into the call frame so eval and other env lookups see them.
+            if (!__gl_define_function_args(function, argv, (gl_env_t *)gl_current_env()->val)) {
+                gl_call_stack_print_stacktrace();
+                gl_eval_args_release(argv);
+                gl_gc_roots_release(root_mark);
+                return NULL;
+            }
             int fallback = 0;
             gl_value_t *vm_res = gl_vm_call_function(function, argv, &fallback);
             if (!fallback) {
@@ -1035,6 +1042,12 @@ gl_value_t *gl_call_function(gl_location_t loc, gl_value_t *func_val, gl_functio
         gl_call_stack_push_call_at(func_val, loc);
 
         if (gl_vm_enabled) {
+            // Bind params into the call frame so eval and other env lookups see them.
+            if (!__gl_define_function_args(function, argv, (gl_env_t *)gl_current_env()->val)) {
+                gl_call_stack_print_stacktrace();
+                gl_gc_roots_release(root_mark);
+                return NULL;
+            }
             int fallback = 0;
             gl_value_t *vm_res = gl_vm_call_function(function, argv, &fallback);
             if (!fallback) {
