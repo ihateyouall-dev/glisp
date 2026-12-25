@@ -370,6 +370,20 @@ static void test_bad_shapes_fall_back(void) {
     gl_ast_destroy(if_body);
 }
 
+static void test_computed_call(void) {
+    gl_ast_node_t *body = parse_body("(((if t + -) 2 3))");
+    int used_fallback = 1;
+    gl_chunk_t *chunk = gl_compile_body(body, NULL, 0, gl_global_env, &used_fallback);
+    TEST(used_fallback == 0, "A computed callee compiles natively");
+
+    gl_value_t *res = gl_vm_run(chunk, gl_global_env, NULL);
+    TEST(res != NULL && gl_value_get_int(res) == 5, "Computed call applies the chosen function");
+
+    gl_chunk_destroy(chunk);
+    free(chunk);
+    gl_ast_destroy(body);
+}
+
 static void test_specform_falls_back(void) {
     gl_ast_node_t *body = parse_body("((let* ((a 1) (b a)) b))");
     int used_fallback = 0;
@@ -557,6 +571,7 @@ int main(void) {
     test_set_global_rejects_constant();
     test_zero_arg_fallback_skips_vm();
     test_bad_shapes_fall_back();
+    test_computed_call();
     test_specform_falls_back();
 
     gl_destroy_memory_heap();
