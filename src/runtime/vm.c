@@ -37,7 +37,8 @@ static gl_value_t *__gl_vm_resolve_global(gl_value_t *env, gl_value_t *sym_val, 
 
 // Calls resolve as a callable, matching __gl_eval_list: a function binding
 // wins over a variable of the same name in the same frame.
-static gl_value_t *__gl_vm_resolve_callable(gl_value_t *env, gl_value_t *sym_val, gl_location_t loc) {
+static gl_value_t *__gl_vm_resolve_callable(gl_value_t *env, gl_value_t *sym_val,
+                                            gl_location_t loc) {
     char *name = gl_value_get_symbol(sym_val);
     gl_value_t *res = gl_env_get_callable((gl_env_t *)env->val, name);
     if (res == NULL) {
