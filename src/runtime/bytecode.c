@@ -16,6 +16,8 @@ void gl_chunk_init(gl_chunk_t *chunk) {
     gl_value_vector_init(&chunk->constants, NULL);
     gl_chunk_ast_nodes_init(&chunk->ast_nodes, NULL);
     gl_chunk_line_runs_init(&chunk->lines, NULL);
+    chunk->macro_epoch = 0;
+    chunk->active = 0;
 }
 
 void gl_chunk_destroy(gl_chunk_t *chunk) {

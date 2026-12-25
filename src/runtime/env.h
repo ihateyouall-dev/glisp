@@ -124,6 +124,9 @@ gl_value_t *gl_env_get_fun_hashed(gl_env_t *env, const char *sym, uint64_t hash)
  */
 gl_value_t *gl_env_get_callable(gl_env_t *env, const char *sym);
 
+/** Bumped whenever a macro is defined or replaced; compiled chunks compare against it. */
+extern uint64_t gl_macro_epoch;
+
 /** Hashed variant of gl_env_get_callable(). */
 gl_value_t *gl_env_get_callable_hashed(gl_env_t *env, const char *sym, uint64_t hash);
 

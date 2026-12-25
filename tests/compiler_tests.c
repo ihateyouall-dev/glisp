@@ -142,6 +142,26 @@ static void test_macro_expands_natively(void) {
     gl_ast_destroy(body);
 }
 
+static void test_redefined_macro_recompiles(void) {
+    gl_parser_t one = gl_make_parser("(defmacro stale-m () 1)", "<test>");
+    gl_parse_and_eval(&one);
+    gl_parser_destroy(&one);
+
+    gl_ast_node_t *body = parse_body("((stale-m))");
+    gl_value_t *fn = gl_value_make_function("stale-f", body, NULL, gl_global_env);
+    gl_function_t *func = gl_value_get_function(fn);
+    int fallback = 0;
+    gl_value_t *res = gl_vm_call_function(func, NULL, &fallback);
+    TEST(res != NULL && gl_value_get_int(res) == 1, "Macro expansion before redefinition");
+
+    gl_parser_t two = gl_make_parser("(defmacro stale-m () 2)", "<test>");
+    gl_parse_and_eval(&two);
+    gl_parser_destroy(&two);
+
+    res = gl_vm_call_function(func, NULL, &fallback);
+    TEST(res != NULL && gl_value_get_int(res) == 2, "Redefined macro invalidates the chunk");
+}
+
 static void test_while_and_set_local(void) {
     // (let ((i 0)) (while (< i 5) (set i (+ i 1))) i) => 5
     gl_ast_node_t *body = parse_body("((let ((i 0)) (while (< i 5) (set i (+ i 1))) i))");
@@ -247,6 +267,7 @@ int main(void) {
     test_let_locals();
     test_vm_call_function();
     test_macro_expands_natively();
+    test_redefined_macro_recompiles();
     test_while_and_set_local();
     test_quote_compiles_natively();
     test_progn_compiles_natively();

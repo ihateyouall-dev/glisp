@@ -193,6 +193,17 @@ gl_value_t *gl_vm_call_function(gl_function_t *function, gl_function_args_t *arg
         return NULL;
     }
 
+    // The chunk holds macro expansions from compile time; recompile after a macro changed.
+    if (function->chunk != NULL && function->chunk->macro_epoch != gl_macro_epoch) {
+        if (function->chunk->active > 0) {
+            *fallback = 1;
+            return NULL;
+        }
+        gl_chunk_destroy(function->chunk);
+        free(function->chunk);
+        function->chunk = NULL;
+    }
+
     if (function->chunk == NULL) {
         size_t param_count = function->params ? function->params->size : 0;
         char **params = NULL;
@@ -230,7 +241,9 @@ gl_value_t *gl_vm_call_function(gl_function_t *function, gl_function_args_t *arg
     }
 
     gl_value_t *env = function->closure ? function->closure : gl_global_env;
+    ++function->chunk->active;
     gl_value_t *res = gl_vm_run(function->chunk, env, &locals);
+    --function->chunk->active;
     gl_value_vector_destroy(&locals);
     return res;
 }

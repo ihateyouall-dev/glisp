@@ -55,6 +55,8 @@ typedef struct gl_chunk_t {
     gl_value_vector_t constants;
     gl_chunk_ast_nodes_t ast_nodes;
     gl_chunk_line_runs_t lines;
+    uint64_t macro_epoch; /**< gl_macro_epoch when the chunk was compiled. */
+    size_t active;        /**< Number of runs of this chunk in progress. */
 } gl_chunk_t;
 
 void gl_chunk_init(gl_chunk_t *chunk);
