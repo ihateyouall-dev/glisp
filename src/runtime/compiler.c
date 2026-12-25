@@ -139,6 +139,7 @@ static void __gl_compile_let(gl_compiler_t *c, gl_ast_node_t *node) {
         __gl_compile_expr(c, binding->value.cons.cdr->value.cons.car);
         cur = cur->value.cons.cdr;
     }
+    gl_chunk_write_op(c->chunk, GL_OP_PUSH_ENV, node->location);
     cur = bindings;
     while (cur != NULL && cur->type == GL_AST_CONS) {
         gl_ast_node_t *binding = cur->value.cons.car;
@@ -154,6 +155,7 @@ static void __gl_compile_let(gl_compiler_t *c, gl_ast_node_t *node) {
     if (bound > 0) {
         gl_chunk_write_u16(c->chunk, GL_OP_POPN, (uint16_t)bound, node->location);
     }
+    gl_chunk_write_op(c->chunk, GL_OP_POP_ENV, node->location);
     c->locals_count = saved_locals;
 }
 
