@@ -22,6 +22,7 @@ typedef enum {
     GL_OP_NIL,           /**< No operand. Pushes nil. */
     GL_OP_POP,           /**< No operand. Pops and discards the top value. */
     GL_OP_POPN,          /**< u16 count. Drops count values under the top, keeping the top. */
+    GL_OP_BIND,          /**< u16 constant index of a symbol. Names the next local slot. */
     GL_OP_GET_LOCAL,     /**< u16 slot. Pushes slots[slot]. */
     GL_OP_SET_LOCAL,     /**< u16 slot. Stores the top value into slots[slot]; does not pop. */
     GL_OP_GET_GLOBAL,    /**< u16 constant index of a symbol. Pushes its resolved value. */
