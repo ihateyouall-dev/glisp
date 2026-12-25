@@ -8,12 +8,15 @@
 #include "bytecode.h"
 #include "value.h"
 
+VECTOR_DECLARE(char *, gl_vm_local_names)
+
 /** One active chunk execution: its code position and where its locals start. */
 typedef struct {
     gl_chunk_t *chunk; /**< Code being executed. */
     size_t ip;         /**< Offset of the next instruction. */
     size_t base;       /**< Stack index where this frame's locals begin. */
     gl_value_t *env;   /**< GL_VAL_ENV used to resolve GL_OP_GET_GLOBAL and GL_OP_EVAL_AST. */
+    gl_vm_local_names_t local_names; /**< Names of live slots, for EVAL_AST. */
 } gl_vm_frame_t;
 
 VECTOR_DECLARE(gl_vm_frame_t, gl_vm_frames)
