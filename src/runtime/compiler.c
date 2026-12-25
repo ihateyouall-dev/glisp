@@ -145,10 +145,16 @@ static void __gl_compile_let(gl_compiler_t *c, gl_ast_node_t *node) {
         cur = cur->value.cons.cdr;
     }
 
+    // let evaluates every initializer in the outer scope, then binds.
     cur = bindings;
     while (cur != NULL && cur->type == GL_AST_CONS) {
         gl_ast_node_t *binding = cur->value.cons.car;
         __gl_compile_expr(c, binding->value.cons.cdr->value.cons.car);
+        cur = cur->value.cons.cdr;
+    }
+    cur = bindings;
+    while (cur != NULL && cur->type == GL_AST_CONS) {
+        gl_ast_node_t *binding = cur->value.cons.car;
         __gl_compiler_add_local(c, binding->value.cons.car->value.symbol);
         cur = cur->value.cons.cdr;
     }

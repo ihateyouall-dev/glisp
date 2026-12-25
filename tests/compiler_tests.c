@@ -105,6 +105,20 @@ static void test_let_locals(void) {
     gl_ast_destroy(body);
 }
 
+static void test_let_inits_use_outer_scope(void) {
+    gl_ast_node_t *body = parse_body("((let ((a 1)) (let ((a 2) (b a)) b)))");
+    int used_fallback = 1;
+    gl_chunk_t *chunk = gl_compile_body(body, NULL, 0, gl_global_env, &used_fallback);
+
+    gl_value_t *res = gl_vm_run(chunk, gl_global_env, NULL);
+    TEST(res != NULL && gl_value_get_int(res) == 1, "let initializers see the outer binding");
+    TEST(used_fallback == 0, "Parallel let compiles natively");
+
+    gl_chunk_destroy(chunk);
+    free(chunk);
+    gl_ast_destroy(body);
+}
+
 static void test_sequential_lets_reuse_slots(void) {
     gl_ast_node_t *body = parse_body("((let ((a 1)) a) (let ((b 2)) b))");
     int used_fallback = 1;
@@ -473,6 +487,7 @@ int main(void) {
     test_if_both_branches();
     test_if_multiple_alternates();
     test_let_locals();
+    test_let_inits_use_outer_scope();
     test_sequential_lets_reuse_slots();
     test_let_inside_while();
     test_vm_call_function();
