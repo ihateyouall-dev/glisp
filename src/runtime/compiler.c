@@ -108,7 +108,7 @@ static void __gl_compile_if(gl_compiler_t *c, gl_ast_node_t *node, int tail) {
 
 // Only the (name init) binding form is supported; a bare name or any other
 // shape falls back whole, rather than compiling some bindings and not others.
-static void __gl_compile_let(gl_compiler_t *c, gl_ast_node_t *node, int tail) {
+static void __gl_compile_let(gl_compiler_t *c, gl_ast_node_t *node) {
     gl_ast_node_t *args = node->value.cons.cdr;
     if (args == NULL || args->type != GL_AST_CONS) {
         __gl_compile_fallback(c, node);
@@ -138,7 +138,9 @@ static void __gl_compile_let(gl_compiler_t *c, gl_ast_node_t *node, int tail) {
     // execution: nothing reclaims a let's slots when its body finishes. That
     // is wasted stack space, not a correctness problem, since nothing refers
     // to them again once they leave compile-time scope here.
-    __gl_compile_progn(c, args->value.cons.cdr, node->location, tail);
+    // Tree-walker let evaluates its body with gl_eval, so the last form is
+    // not a tail call.
+    __gl_compile_progn(c, args->value.cons.cdr, node->location, 0);
     c->locals_count = saved_locals;
 }
 
@@ -255,7 +257,7 @@ static void __gl_compile_form(gl_compiler_t *c, gl_ast_node_t *node, int tail) {
             return;
         }
         if (strcmp(head->value.symbol, "let") == 0) {
-            __gl_compile_let(c, node, tail);
+            __gl_compile_let(c, node);
             return;
         }
         if (strcmp(head->value.symbol, "while") == 0) {

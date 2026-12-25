@@ -192,6 +192,21 @@ static void test_tail_call_reuses_frame(void) {
     gl_parser_destroy(&call);
     TEST(res != NULL && gl_value_get_int(res) == 20000, "Tail call of 20000 steps finishes");
 
+    gl_ast_node_t *let_body = parse_body("((let ((m (- n 1))) (if (= n 0) 0 (tco-let m))))");
+    char *let_params[] = {"n"};
+    int let_fallback = 0;
+    gl_chunk_t *let_chunk = gl_compile_body(let_body, let_params, 1, gl_global_env, &let_fallback);
+    int saw_tail = 0;
+    for (size_t i = 0; i < let_chunk->code.size; ++i) {
+        if (gl_chunk_read_u8(let_chunk, i) == GL_OP_TAIL_CALL) {
+            saw_tail = 1;
+        }
+    }
+    TEST(saw_tail == 0, "Let body is not a tail call");
+
+    gl_chunk_destroy(let_chunk);
+    free(let_chunk);
+    gl_ast_destroy(let_body);
     gl_vm_enabled = saved_vm;
 }
 
