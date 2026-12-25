@@ -322,15 +322,6 @@ gl_value_t *gl_vm_call_function(gl_function_t *function, gl_function_args_t *arg
             gl_compile_body(function->tree, params, param_count, gl_global_env, &used_fallback);
         free(params);
 
-        // A chunk that used the fallback cannot see VM stack slots; skip the VM
-        // for any function whose params would be hidden from those forms.
-        if (used_fallback && param_count > 0) {
-            gl_chunk_destroy(chunk);
-            free(chunk);
-            *fallback = 1;
-            return NULL;
-        }
-
         function->chunk = chunk;
         function->chunk_used_fallback = used_fallback;
     }

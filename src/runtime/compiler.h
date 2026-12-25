@@ -19,11 +19,10 @@
  * form, a macro call, a bignum/array/vector literal - also becomes a
  * GL_OP_EVAL_AST of the original node.
  *
- * Sets *used_fallback when any subform compiled to the fallback. A caller
- * that also has params/let locals in scope must treat that as "do not trust
- * this chunk": GL_OP_EVAL_AST runs the tree-walker over the original AST,
- * which has no way to see a local that was compiled away into a VM-only
- * stack slot instead of a real environment binding.
+ * Sets *used_fallback when any subform compiled to the fallback.
+ * GL_OP_EVAL_AST runs the tree-walker over the original AST. A compiled call
+ * binds parameters and let locals on a lexical frame first, so those names
+ * stay visible to the fallback.
  */
 gl_chunk_t *gl_compile_body(gl_ast_node_t *body, char **params, size_t param_count, gl_value_t *env,
                             int *used_fallback);

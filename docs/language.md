@@ -159,17 +159,17 @@ variables), `progn`, `quote`, direct function calls, and macro calls to
 bytecode instructions. Macros are expanded at compile time and the expansion is
 compiled in place, so `when`, `unless`, `cond`, `and`, `or`, and any
 user-defined macro compile down to native bytecode when their expansion uses
-only supported forms. Special forms that are not handled natively — `for`,
-`let*`, `defun`, `set` for globals — execute through `gl_eval` from inside the
-VM at run time, so the full language is available regardless. Those fallback
-forms see compiled parameters and `let` bindings.
+only supported forms. A call whose head is not a known callable falls back, so
+a macro defined earlier in the same body still expands. Special forms that are
+not handled natively — `for`, `let*`, `defun`, `set` for globals — execute
+through `gl_eval` from inside the VM at run time, so the full language is
+available regardless. Those fallback forms see compiled parameters and `let`
+bindings.
 
 Current limitations of `--vm`:
 
 - Functions with `&optional` or `&rest` parameters always fall back to the
   tree-walker; only functions with required parameters are compiled.
-- A function whose body uses an unsupported form (see above) and also has
-  parameters is run entirely by the tree-walker for that call.
 - Tail-call elimination is not performed by the VM; the C stack still grows with
   recursive calls.
 
