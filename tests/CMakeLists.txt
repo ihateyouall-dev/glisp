@@ -47,8 +47,8 @@ add_test(NAME vm_smoke COMMAND glisp --vm
 set_tests_properties(vm_smoke PROPERTIES PASS_REGULAR_EXPRESSION "vm_smoke ok")
 add_test(NAME gc_stress_vm COMMAND glisp --vm
                                    ${CMAKE_CURRENT_SOURCE_DIR}/gc_stress.lisp)
-set_tests_properties(gc_stress_vm PROPERTIES TIMEOUT 300 PASS_REGULAR_EXPRESSION
-                                             "gc_stress ok")
-add_test(NAME cli_argv_vm COMMAND glisp --vm
-                                  ${CMAKE_CURRENT_SOURCE_DIR}/argv_test.lisp
-                                  first -- -v)
+set_tests_properties(
+  gc_stress_vm PROPERTIES TIMEOUT 300 PASS_REGULAR_EXPRESSION "gc_stress ok")
+add_test(NAME cli_argv_vm
+         COMMAND glisp --vm ${CMAKE_CURRENT_SOURCE_DIR}/argv_test.lisp first --
+                 -v)
