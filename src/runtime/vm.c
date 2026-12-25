@@ -15,6 +15,7 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 VECTOR_DEFINE(gl_vm_frame_t, gl_vm_frames)
 VECTOR_DEFINE(char *, gl_vm_local_names)
@@ -60,6 +61,33 @@ static gl_value_t *__gl_vm_resolve_callable(gl_value_t *env, gl_value_t *sym_val
         gl_diagnostic_report_error(gl_make_error(GL_SYMBOL_ERROR, GL_ERROR, loc, buf));
     }
     return res;
+}
+
+static int __gl_vm_is_local_name(gl_vm_frame_t *frame, const char *name) {
+    for (size_t i = 0; i < frame->local_names.size; ++i) {
+        if (strcmp(*gl_vm_local_names_at(&frame->local_names, i), name) == 0) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+// New bindings created by fallback set land on the overlay; copy them to the
+// call frame so they survive the overlay being popped.
+static void __gl_vm_promote_bindings(gl_env_t *from, gl_env_t *to, gl_vm_frame_t *frame) {
+    gl_value_table_t *vars = from->variables;
+    if (vars == NULL || vars->buckets == NULL) {
+        return;
+    }
+    for (size_t i = 0; i < vars->buckets_count; ++i) {
+        gl_value_tableBucket_t *bucket = &vars->buckets[i];
+        for (size_t j = 0; j < bucket->size; ++j) {
+            gl_value_tableEntry_t *entry = gl_value_tableBucket_at(bucket, j);
+            if (!__gl_vm_is_local_name(frame, entry->key)) {
+                gl_env_set_var(to, entry->key, entry->value);
+            }
+        }
+    }
 }
 
 // Runs the top frame of VM to its GL_OP_RETURN. Returns NULL on error.
@@ -126,7 +154,11 @@ static gl_value_t *__gl_vm_dispatch(gl_vm_t *vm) {
             uint16_t idx = gl_chunk_read_u16(chunk, frame->ip);
             frame->ip += 2;
             gl_value_t *sym_val = *gl_value_vector_at(&chunk->constants, idx);
-            gl_value_t *res = __gl_vm_resolve_global(frame->env, sym_val, loc);
+            gl_value_t *lookup_env = frame->env;
+            if (gl_call_stack.size > 0) {
+                lookup_env = gl_current_env();
+            }
+            gl_value_t *res = __gl_vm_resolve_global(lookup_env, sym_val, loc);
             if (res == NULL) {
                 return NULL;
             }
@@ -236,9 +268,13 @@ static gl_value_t *__gl_vm_dispatch(gl_vm_t *vm) {
             uint16_t idx = gl_chunk_read_u16(chunk, frame->ip);
             frame->ip += 2;
             gl_ast_node_t *node = *gl_chunk_ast_nodes_at(&chunk->ast_nodes, idx);
-            gl_value_t *eval_env = frame->env;
+            gl_value_t *parent_env = frame->env;
+            if (gl_call_stack.size > 0) {
+                parent_env = gl_current_env();
+            }
+            gl_value_t *eval_env = parent_env;
             if (frame->local_names.size > 0) {
-                eval_env = gl_value_make_env(gl_make_env(frame->env));
+                eval_env = gl_value_make_env(gl_make_env(parent_env));
                 for (size_t i = 0; i < frame->local_names.size; ++i) {
                     gl_env_set_var((gl_env_t *)eval_env->val,
                                    *gl_vm_local_names_at(&frame->local_names, i),
@@ -255,6 +291,8 @@ static gl_value_t *__gl_vm_dispatch(gl_vm_t *vm) {
                         *gl_value_vector_at(&vm->stack, frame->base + i) = bound;
                     }
                 }
+                __gl_vm_promote_bindings((gl_env_t *)eval_env->val, (gl_env_t *)parent_env->val,
+                                         frame);
             }
             gl_call_stack_pop_env();
             if (res == NULL) {
