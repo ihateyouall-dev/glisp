@@ -818,6 +818,29 @@ static void test_set_global_rejects_constant(void) {
     gl_ast_destroy(body);
 }
 
+static void test_compile_survives_gc(void) {
+    gl_ast_node_t *body = parse_body("((let ((a 1) (b 2)) (+ a b)))");
+    char *params[] = {"x", "y", "z"};
+    int symbols = 1;
+
+    for (size_t n = 0; n < 5000; ++n) {
+        int used_fallback = 0;
+        gl_chunk_t *chunk = gl_compile_body(body, params, 3, gl_global_env, &used_fallback);
+        for (size_t i = 0; i < chunk->constants.size; ++i) {
+            gl_value_t *val = *gl_value_vector_at(&chunk->constants, i);
+            if (val->type != GL_VAL_SYMBOL && val->type != GL_VAL_INT) {
+                symbols = 0;
+            }
+        }
+        gl_chunk_destroy(chunk);
+        free(chunk);
+    }
+    TEST(symbols, "Constants stay valid while compiling");
+    TEST(gl_gc_enabled == 1, "GC is re-enabled after compiling");
+
+    gl_ast_destroy(body);
+}
+
 int main(void) {
     gl_init_memory_heap();
     gl_init_global_env();
@@ -845,6 +868,7 @@ int main(void) {
     test_collection_literals_see_locals();
     test_set_global_rejects_constant();
     test_zero_arg_fallback_skips_vm();
+    test_compile_survives_gc();
     test_bad_shapes_fall_back();
     test_computed_call();
     test_call_arg_location();
