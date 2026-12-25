@@ -337,7 +337,7 @@ static void test_undefined_call_reports_function(void) {
     gl_ast_node_t *body = parse_body("((no-such-fn))");
     int used_fallback = 1;
     gl_chunk_t *chunk = gl_compile_body(body, NULL, 0, gl_global_env, &used_fallback);
-    TEST(used_fallback == 0, "An undefined direct call still compiles");
+    TEST(used_fallback == 1, "An undefined head falls back so a later macro can expand");
 
     gl_value_t *res = gl_vm_run(chunk, gl_global_env, NULL);
     TEST(res == NULL, "An undefined compiled call fails");
