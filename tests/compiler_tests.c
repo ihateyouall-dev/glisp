@@ -354,7 +354,7 @@ static void test_while_and_set_local(void) {
 static void test_zero_arg_fallback_skips_vm(void) {
     // let locals live on the VM stack; a fallback form cannot see them, so
     // the whole call must skip the VM even with no parameters.
-    gl_ast_node_t *body = parse_body("((let ((a 7)) (let* ((b a)) b)))");
+    gl_ast_node_t *body = parse_body("((let ((a 7)) (defun za-inner () a)))");
     gl_value_t *fn = gl_value_make_function("za", body, NULL, gl_global_env);
     gl_function_t *func = gl_value_get_function(fn);
 
@@ -576,15 +576,42 @@ static void test_local_shadows_if(void) {
     gl_ast_destroy(body);
 }
 
-static void test_specform_falls_back(void) {
+static void test_let_star_compiles_natively(void) {
     gl_ast_node_t *body = parse_body("((let* ((a 1) (b a)) b))");
-    int used_fallback = 0;
+    int used_fallback = 1;
     gl_chunk_t *chunk = gl_compile_body(body, NULL, 0, gl_global_env, &used_fallback);
-    TEST(used_fallback == 1, "let* is not yet compiled natively, so it falls back");
+    TEST(used_fallback == 0, "let* compiles natively");
 
     gl_value_t *res = gl_vm_run(chunk, gl_global_env, NULL);
-    TEST(res != NULL && gl_value_get_int(res) == 1,
-         "The fallback runs let* through the tree-walker");
+    TEST(res != NULL && gl_value_get_int(res) == 1, "let* initializer sees the previous binding");
+
+    gl_chunk_destroy(chunk);
+    free(chunk);
+    gl_ast_destroy(body);
+}
+
+static void test_let_star_inside_let(void) {
+    gl_ast_node_t *body = parse_body("((let ((a 1)) (let* ((b a) (c (+ b 1))) c)))");
+    int used_fallback = 1;
+    gl_chunk_t *chunk = gl_compile_body(body, NULL, 0, gl_global_env, &used_fallback);
+    TEST(used_fallback == 0, "let* inside let compiles natively");
+
+    gl_value_t *res = gl_vm_run(chunk, gl_global_env, NULL);
+    TEST(res != NULL && gl_value_get_int(res) == 2, "let* inside let reads the outer binding");
+
+    gl_chunk_destroy(chunk);
+    free(chunk);
+    gl_ast_destroy(body);
+}
+
+static void test_specform_falls_back(void) {
+    gl_ast_node_t *body = parse_body("((defun sf-fn () 1))");
+    int used_fallback = 0;
+    gl_chunk_t *chunk = gl_compile_body(body, NULL, 0, gl_global_env, &used_fallback);
+    TEST(used_fallback == 1, "defun is not compiled natively, so it falls back");
+
+    gl_value_t *res = gl_vm_run(chunk, gl_global_env, NULL);
+    TEST(res != NULL, "The fallback runs defun through the tree-walker");
 
     gl_chunk_destroy(chunk);
     free(chunk);
@@ -772,6 +799,8 @@ int main(void) {
     test_call_location_is_callee();
     test_local_call();
     test_local_shadows_if();
+    test_let_star_compiles_natively();
+    test_let_star_inside_let();
     test_specform_falls_back();
 
     gl_destroy_memory_heap();

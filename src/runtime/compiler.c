@@ -169,6 +169,46 @@ static void __gl_compile_let(gl_compiler_t *c, gl_ast_node_t *node) {
     c->locals_count = saved_locals;
 }
 
+// let* binds each name before the next initializer is compiled, so a later
+// init can read an earlier binding of the same form.
+static void __gl_compile_let_star(gl_compiler_t *c, gl_ast_node_t *node) {
+    gl_ast_node_t *args = node->value.cons.cdr;
+    if (args == NULL || args->type != GL_AST_CONS) {
+        __gl_compile_fallback(c, node);
+        return;
+    }
+
+    gl_ast_node_t *bindings = args->value.cons.car;
+    size_t saved_locals = c->locals_count;
+
+    gl_ast_node_t *cur = bindings;
+    while (cur != NULL && cur->type == GL_AST_CONS) {
+        gl_ast_node_t *binding = cur->value.cons.car;
+        if (binding == NULL || binding->type != GL_AST_CONS || binding->value.cons.car == NULL ||
+            binding->value.cons.car->type != GL_AST_SYMBOL || binding->value.cons.cdr == NULL ||
+            binding->value.cons.cdr->type != GL_AST_CONS) {
+            __gl_compile_fallback(c, node);
+            return;
+        }
+        cur = cur->value.cons.cdr;
+    }
+
+    cur = bindings;
+    while (cur != NULL && cur->type == GL_AST_CONS) {
+        gl_ast_node_t *binding = cur->value.cons.car;
+        __gl_compile_expr(c, binding->value.cons.cdr->value.cons.car);
+        __gl_compiler_add_local(c, binding->value.cons.car->value.symbol);
+        cur = cur->value.cons.cdr;
+    }
+
+    __gl_compile_progn(c, args->value.cons.cdr, node->location);
+    size_t bound = c->locals_count - saved_locals;
+    if (bound > 0) {
+        gl_chunk_write_u16(c->chunk, GL_OP_POPN, (uint16_t)bound, node->location);
+    }
+    c->locals_count = saved_locals;
+}
+
 // (set var val) where var is a local: compile val, SET_LOCAL slot. Falls back
 // for globals so the env machinery handles the assignment there.
 static void __gl_compile_set(gl_compiler_t *c, gl_ast_node_t *node) {
@@ -372,6 +412,10 @@ static void __gl_compile_form(gl_compiler_t *c, gl_ast_node_t *node) {
         }
         if (strcmp(head->value.symbol, "let") == 0) {
             __gl_compile_let(c, node);
+            return;
+        }
+        if (strcmp(head->value.symbol, "let*") == 0) {
+            __gl_compile_let_star(c, node);
             return;
         }
         if (strcmp(head->value.symbol, "while") == 0) {
