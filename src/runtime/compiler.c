@@ -331,6 +331,18 @@ static void __gl_compile_form(gl_compiler_t *c, gl_ast_node_t *node) {
             __gl_compile_call(c, head, args, node->location);
             return;
         }
+    } else if (head != NULL && gl_ast_cons_length(node->value.cons.cdr) <= 255) {
+        // Computed callee: evaluate the head, then the arguments, then call.
+        gl_ast_node_t *args = node->value.cons.cdr;
+        __gl_compile_expr(c, head);
+        uint8_t argc = 0;
+        for (gl_ast_node_t *cur = args; cur != NULL && cur->type == GL_AST_CONS;
+             cur = cur->value.cons.cdr) {
+            __gl_compile_expr(c, cur->value.cons.car);
+            ++argc;
+        }
+        gl_chunk_write_u8(c->chunk, GL_OP_CALL, argc, node->location);
+        return;
     }
 
     __gl_compile_fallback(c, node);
