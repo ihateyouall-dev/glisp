@@ -51,6 +51,11 @@ static int __gl_compiler_resolve_local(gl_compiler_t *c, const char *name) {
 
 static void __gl_compile_expr(gl_compiler_t *c, gl_ast_node_t *node);
 
+static void __gl_compile_bind(gl_compiler_t *c, char *name, gl_location_t loc) {
+    size_t idx = gl_chunk_add_constant(c->chunk, gl_value_make_symbol(name));
+    gl_chunk_write_u16(c->chunk, GL_OP_BIND, (uint16_t)idx, loc);
+}
+
 static void __gl_compile_fallback(gl_compiler_t *c, gl_ast_node_t *node) {
     size_t idx = gl_chunk_add_ast_node(c->chunk, node);
     gl_chunk_write_u16(c->chunk, GL_OP_EVAL_AST, (uint16_t)idx, node->location);
@@ -156,6 +161,7 @@ static void __gl_compile_let(gl_compiler_t *c, gl_ast_node_t *node) {
     while (cur != NULL && cur->type == GL_AST_CONS) {
         gl_ast_node_t *binding = cur->value.cons.car;
         __gl_compiler_add_local(c, binding->value.cons.car->value.symbol);
+        __gl_compile_bind(c, binding->value.cons.car->value.symbol, node->location);
         cur = cur->value.cons.cdr;
     }
 
@@ -198,6 +204,7 @@ static void __gl_compile_let_star(gl_compiler_t *c, gl_ast_node_t *node) {
         gl_ast_node_t *binding = cur->value.cons.car;
         __gl_compile_expr(c, binding->value.cons.cdr->value.cons.car);
         __gl_compiler_add_local(c, binding->value.cons.car->value.symbol);
+        __gl_compile_bind(c, binding->value.cons.car->value.symbol, node->location);
         cur = cur->value.cons.cdr;
     }
 
@@ -295,11 +302,14 @@ static void __gl_compile_for(gl_compiler_t *c, gl_ast_node_t *node) {
     __gl_compile_expr(c, coll_node);
     gl_chunk_write_op(c->chunk, GL_OP_ITER_PREP, coll_node->location);
     __gl_compiler_add_local(c, "");
+    __gl_compile_bind(c, "", node->location);
     size_t zero = gl_chunk_add_constant(c->chunk, gl_value_make_int(0));
     gl_chunk_write_u16(c->chunk, GL_OP_CONST, (uint16_t)zero, node->location);
     __gl_compiler_add_local(c, "");
+    __gl_compile_bind(c, "", node->location);
     gl_chunk_write_op(c->chunk, GL_OP_NIL, node->location);
     __gl_compiler_add_local(c, iter_name->value.symbol);
+    __gl_compile_bind(c, iter_name->value.symbol, node->location);
 
     uint16_t idx_slot = (uint16_t)(saved_locals + 1);
     uint16_t var_slot = (uint16_t)(saved_locals + 2);
@@ -557,6 +567,7 @@ gl_chunk_t *gl_compile_body(gl_ast_node_t *body, char **params, size_t param_cou
 
     for (size_t i = 0; i < param_count; ++i) {
         __gl_compiler_add_local(&c, params[i]);
+        __gl_compile_bind(&c, params[i], (gl_location_t){0});
     }
 
     __gl_compile_progn(&c, body, (gl_location_t){0});

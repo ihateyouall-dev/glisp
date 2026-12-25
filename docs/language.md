@@ -164,7 +164,8 @@ only supported forms. A call whose head is not a known callable falls back, so
 a macro defined earlier in the same body still expands. Special forms that are
 not handled natively — `defun` and `set` for globals — execute through `gl_eval`
 from inside the
-VM at run time, so the full language is available regardless.
+VM at run time, so the full language is available regardless. Those fallback
+forms see compiled parameters and `let` bindings.
 
 Current limitations of `--vm`:
 
