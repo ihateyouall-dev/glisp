@@ -29,6 +29,8 @@ typedef enum {
     GL_OP_JUMP,          /**< u16 absolute target offset. Unconditional jump. */
     GL_OP_JUMP_IF_FALSE, /**< u16 absolute target offset. Pops the top value, jumps if falsy. */
     GL_OP_CALL,          /**< u8 argument count. Pops callee and arguments, pushes the result. */
+    GL_OP_TAIL_CALL,     /**< u8 argument count. Like CALL, but reuses the current frame when the
+                              callee is a compiled user function. */
     GL_OP_RETURN,        /**< No operand. Pops the top value and returns it from the frame. */
     GL_OP_EVAL_AST,      /**< u16 index into ast_nodes. Pushes gl_eval() of that node. */
 } gl_op_t;

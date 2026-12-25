@@ -169,8 +169,10 @@ Current limitations of `--vm`:
   tree-walker; only functions with required parameters are compiled.
 - A function whose body uses an unsupported form (see above) and also has
   parameters is run entirely by the tree-walker for that call.
-- Tail-call elimination is not performed by the VM; the C stack still grows with
-  recursive calls.
+- A compiled call in tail position reuses the current frame. A tail call that
+  falls back to the tree-walker still grows the C stack.
+- Compiled calls count toward the same recursion-depth limit as the
+  tree-walker and report `Maximum recursion depth exceeded`.
 
 The flag is experimental. The tree-walker remains the default and is unaffected
 when `--vm` is not given.

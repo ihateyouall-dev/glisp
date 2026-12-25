@@ -177,6 +177,57 @@ static void test_while_and_set_local(void) {
     gl_ast_destroy(body);
 }
 
+static void test_tail_call_reuses_frame(void) {
+    int saved_vm = gl_vm_enabled;
+    gl_vm_enabled = 1;
+
+    gl_parser_t def = gl_make_parser(
+        "(defun tco-down (n acc) (if (= n 0) acc (tco-down (- n 1) (+ acc 1))))", "<test>");
+    gl_value_t *defined = gl_parse_and_eval(&def);
+    gl_parser_destroy(&def);
+    TEST(defined != NULL, "Define a tail-recursive countdown");
+
+    gl_parser_t call = gl_make_parser("(tco-down 20000 0)", "<test>");
+    gl_value_t *res = gl_parse_and_eval(&call);
+    gl_parser_destroy(&call);
+    TEST(res != NULL && gl_value_get_int(res) == 20000, "Tail call of 20000 steps finishes");
+
+    gl_ast_node_t *let_body = parse_body("((let ((m (- n 1))) (if (= n 0) 0 (tco-let m))))");
+    char *let_params[] = {"n"};
+    int let_fallback = 0;
+    gl_chunk_t *let_chunk = gl_compile_body(let_body, let_params, 1, gl_global_env, &let_fallback);
+    int saw_tail = 0;
+    for (size_t i = 0; i < let_chunk->code.size; ++i) {
+        if (gl_chunk_read_u8(let_chunk, i) == GL_OP_TAIL_CALL) {
+            saw_tail = 1;
+        }
+    }
+    TEST(saw_tail == 0, "Let body is not a tail call");
+
+    gl_chunk_destroy(let_chunk);
+    free(let_chunk);
+    gl_ast_destroy(let_body);
+    gl_vm_enabled = saved_vm;
+}
+
+static void test_nontail_hits_eval_depth(void) {
+    int saved_vm = gl_vm_enabled;
+    gl_vm_enabled = 1;
+
+    gl_parser_t def = gl_make_parser(
+        "(defun depth-down (n) (if (= n 0) 0 (+ 1 (depth-down (- n 1)))))", "<test>");
+    gl_value_t *defined = gl_parse_and_eval(&def);
+    gl_parser_destroy(&def);
+    TEST(defined != NULL, "Define a non-tail countdown");
+
+    gl_parser_t call = gl_make_parser("(depth-down 2000)", "<test>");
+    gl_value_t *res = gl_parse_and_eval(&call);
+    gl_parser_destroy(&call);
+    TEST(res == NULL, "Non-tail recursion hits the eval depth limit");
+
+    gl_vm_enabled = saved_vm;
+}
+
 static void test_specform_falls_back(void) {
     gl_ast_node_t *body = parse_body("((let* ((a 1) (b a)) b))");
     int used_fallback = 0;
@@ -273,6 +324,8 @@ int main(void) {
     test_progn_compiles_natively();
     test_set_global_compiles_natively();
     test_set_global_rejects_constant();
+    test_tail_call_reuses_frame();
+    test_nontail_hits_eval_depth();
     test_specform_falls_back();
 
     gl_destroy_memory_heap();

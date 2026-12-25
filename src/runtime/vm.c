@@ -10,6 +10,7 @@
 #include "diagnostics.h"
 #include "env.h"
 #include "eval.h"
+#include "memory.h"
 #include "utils/alloc.h"
 
 #include <stdio.h>
@@ -18,6 +19,7 @@ VECTOR_DEFINE(gl_vm_frame_t, gl_vm_frames)
 
 gl_vm_t *gl_active_vm = NULL;
 int gl_vm_enabled = 0;
+static int __gl_vm_track_active = 0;
 
 // Variables resolve as a value first, then a function, matching __gl_eval_symbol.
 static gl_value_t *__gl_vm_resolve_global(gl_value_t *env, gl_value_t *sym_val, gl_location_t loc) {
@@ -34,12 +36,59 @@ static gl_value_t *__gl_vm_resolve_global(gl_value_t *env, gl_value_t *sym_val, 
     return res;
 }
 
-// Runs the top frame of VM to its GL_OP_RETURN. Returns NULL on error.
-static gl_value_t *__gl_vm_dispatch(gl_vm_t *vm) {
-    gl_vm_frame_t *frame = gl_vm_frames_at(&vm->frames, vm->frames.size - 1);
-    gl_chunk_t *chunk = frame->chunk;
+// Prepares FUNCTION for a VM run. Returns 1 when the chunk is ready; sets
+// *fallback when the tree-walker must run instead.
+static int __gl_vm_ensure_chunk(gl_function_t *function, int *fallback) {
+    *fallback = 0;
 
+    if (function->has_rest || function->min_args != function->max_args) {
+        *fallback = 1;
+        return 0;
+    }
+
+    if (function->chunk != NULL && function->chunk->macro_epoch != gl_macro_epoch) {
+        if (function->chunk->active > 0) {
+            *fallback = 1;
+            return 0;
+        }
+        gl_chunk_destroy(function->chunk);
+        free(function->chunk);
+        function->chunk = NULL;
+    }
+
+    if (function->chunk == NULL) {
+        size_t param_count = function->params ? function->params->size : 0;
+        char **params = NULL;
+        if (param_count > 0) {
+            params = gl_xmalloc(param_count * sizeof(char *));
+            for (size_t i = 0; i < param_count; ++i) {
+                params[i] = function->params->data[i]->name;
+            }
+        }
+
+        int used_fallback = 0;
+        gl_chunk_t *chunk =
+            gl_compile_body(function->tree, params, param_count, gl_global_env, &used_fallback);
+        free(params);
+
+        if (used_fallback && param_count > 0) {
+            gl_chunk_destroy(chunk);
+            free(chunk);
+            *fallback = 1;
+            return 0;
+        }
+
+        function->chunk = chunk;
+        function->chunk_used_fallback = used_fallback;
+    }
+
+    return 1;
+}
+
+static gl_value_t *__gl_vm_dispatch(gl_vm_t *vm) {
     while (1) {
+        gl_vm_frame_t *frame = gl_vm_frames_at(&vm->frames, vm->frames.size - 1);
+        gl_chunk_t *chunk = frame->chunk;
         size_t instr_offset = frame->ip;
         uint8_t op = gl_chunk_read_u8(chunk, frame->ip++);
         gl_location_t loc = gl_chunk_location_at(chunk, instr_offset);
@@ -130,13 +179,88 @@ static gl_value_t *__gl_vm_dispatch(gl_vm_t *vm) {
             }
             gl_value_t *callee = gl_value_vector_pop_back(&vm->stack);
 
+            if (!gl_eval_depth_enter(loc)) {
+                gl_function_args_destroy(&argv);
+                return NULL;
+            }
             gl_value_t *res = gl_call_function(loc, callee, &argv);
+            gl_eval_depth_leave();
             gl_function_args_destroy(&argv);
             if (res == NULL) {
                 return NULL;
             }
             gl_value_vector_push_back(&vm->stack, res);
             break;
+        }
+        case GL_OP_TAIL_CALL: {
+            uint8_t argc = gl_chunk_read_u8(chunk, frame->ip);
+            frame->ip += 1;
+
+            gl_function_args_t argv;
+            gl_function_args_init(&argv, argc, gl_function_arg_free);
+            for (size_t i = 0; i < argc; ++i) {
+                gl_value_t *val = gl_value_vector_pop_back(&vm->stack);
+                gl_function_arg_t *arg = gl_xmalloc(sizeof(gl_function_arg_t));
+                arg->val = val;
+                arg->location = loc;
+                argv.data[argc - 1 - i] = arg;
+            }
+            gl_value_t *callee = gl_value_vector_pop_back(&vm->stack);
+
+            // Reuse this dispatch loop only for a compiled user function that
+            // already has a call frame to replace.
+            if (callee != NULL && callee->type == GL_VAL_FUNCTION && gl_call_stack.size > 0) {
+                gl_function_t *function = callee->val;
+                size_t nargs = argv.size;
+                if (nargs >= function->min_args &&
+                    (function->has_rest || nargs <= function->max_args)) {
+                    size_t root_mark = gl_gc_root_mark();
+                    int fallback = 0;
+                    gl_gc_push_root(callee);
+                    for (size_t i = 0; i < argv.size; ++i) {
+                        gl_gc_push_root(argv.data[i]->val);
+                    }
+                    if (__gl_vm_ensure_chunk(function, &fallback)) {
+                        gl_chunk_t *next = function->chunk;
+                        gl_value_t *env = function->closure ? function->closure : gl_global_env;
+
+                        if (chunk->active > 0) {
+                            --chunk->active;
+                        }
+                        gl_call_stack_pop_call();
+                        gl_call_stack_push_call_at(callee, loc);
+
+                        while (vm->stack.size > 0) {
+                            gl_value_vector_pop_back(&vm->stack);
+                        }
+                        for (size_t i = 0; i < argv.size; ++i) {
+                            gl_value_vector_push_back(&vm->stack, argv.data[i]->val);
+                        }
+
+                        frame->chunk = next;
+                        frame->ip = 0;
+                        frame->base = 0;
+                        frame->env = env;
+                        ++next->active;
+                        gl_function_args_destroy(&argv);
+                        gl_gc_roots_release(root_mark);
+                        break;
+                    }
+                    gl_gc_roots_release(root_mark);
+                }
+            }
+
+            if (!gl_eval_depth_enter(loc)) {
+                gl_function_args_destroy(&argv);
+                return NULL;
+            }
+            gl_value_t *res = gl_call_function(loc, callee, &argv);
+            gl_eval_depth_leave();
+            gl_function_args_destroy(&argv);
+            if (res == NULL) {
+                return NULL;
+            }
+            return res;
         }
         case GL_OP_RETURN:
             return gl_value_vector_pop_back(&vm->stack);
@@ -172,11 +296,18 @@ gl_value_t *gl_vm_run(gl_chunk_t *chunk, gl_value_t *env, gl_value_vector_t *ini
     gl_vm_frames_push_back(&vm.frames,
                            (gl_vm_frame_t){.chunk = chunk, .ip = 0, .base = 0, .env = env});
 
+    int track_active = __gl_vm_track_active;
+    __gl_vm_track_active = 0;
     gl_active_vm = &vm;
 
     gl_value_t *res = __gl_vm_dispatch(&vm);
 
     gl_active_vm = vm.prev;
+
+    if (track_active) {
+        gl_vm_frame_t *frame = gl_vm_frames_at(&vm.frames, vm.frames.size - 1);
+        --frame->chunk->active;
+    }
 
     gl_vm_frames_destroy(&vm.frames);
     gl_value_vector_destroy(&vm.stack);
@@ -185,51 +316,8 @@ gl_value_t *gl_vm_run(gl_chunk_t *chunk, gl_value_t *env, gl_value_vector_t *ini
 }
 
 gl_value_t *gl_vm_call_function(gl_function_t *function, gl_function_args_t *argv, int *fallback) {
-    *fallback = 0;
-
-    // Optional and rest params need binding logic the compiler does not emit.
-    if (function->has_rest || function->min_args != function->max_args) {
-        *fallback = 1;
+    if (!__gl_vm_ensure_chunk(function, fallback)) {
         return NULL;
-    }
-
-    // The chunk holds macro expansions from compile time; recompile after a macro changed.
-    if (function->chunk != NULL && function->chunk->macro_epoch != gl_macro_epoch) {
-        if (function->chunk->active > 0) {
-            *fallback = 1;
-            return NULL;
-        }
-        gl_chunk_destroy(function->chunk);
-        free(function->chunk);
-        function->chunk = NULL;
-    }
-
-    if (function->chunk == NULL) {
-        size_t param_count = function->params ? function->params->size : 0;
-        char **params = NULL;
-        if (param_count > 0) {
-            params = gl_xmalloc(param_count * sizeof(char *));
-            for (size_t i = 0; i < param_count; ++i) {
-                params[i] = function->params->data[i]->name;
-            }
-        }
-
-        int used_fallback = 0;
-        gl_chunk_t *chunk =
-            gl_compile_body(function->tree, params, param_count, gl_global_env, &used_fallback);
-        free(params);
-
-        // A chunk that used the fallback cannot see VM stack slots; skip the VM
-        // for any function whose params would be hidden from those forms.
-        if (used_fallback && param_count > 0) {
-            gl_chunk_destroy(chunk);
-            free(chunk);
-            *fallback = 1;
-            return NULL;
-        }
-
-        function->chunk = chunk;
-        function->chunk_used_fallback = used_fallback;
     }
 
     gl_value_vector_t locals;
@@ -241,9 +329,16 @@ gl_value_t *gl_vm_call_function(gl_function_t *function, gl_function_args_t *arg
     }
 
     gl_value_t *env = function->closure ? function->closure : gl_global_env;
+    gl_location_t loc = function->tree != NULL ? function->tree->location : (gl_location_t){0};
     ++function->chunk->active;
+    if (!gl_eval_depth_enter(loc)) {
+        --function->chunk->active;
+        gl_value_vector_destroy(&locals);
+        return NULL;
+    }
+    __gl_vm_track_active = 1;
     gl_value_t *res = gl_vm_run(function->chunk, env, &locals);
-    --function->chunk->active;
+    gl_eval_depth_leave();
     gl_value_vector_destroy(&locals);
     return res;
 }
