@@ -292,7 +292,10 @@ static void __gl_compile_form(gl_compiler_t *c, gl_ast_node_t *node) {
 
         int is_special = global != NULL && global->type == GL_VAL_SPFORM;
 
-        if (!is_special && __gl_compiler_resolve_local(c, head->value.symbol) < 0 &&
+        // An unknown head may be a macro defined later in this body, so the
+        // call falls back and the tree-walker expands it at run time.
+        if (global != NULL && !is_special &&
+            __gl_compiler_resolve_local(c, head->value.symbol) < 0 &&
             gl_ast_cons_length(args) <= 255) {
             __gl_compile_call(c, head, args, node->location);
             return;

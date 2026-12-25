@@ -214,6 +214,20 @@ static void test_redefined_macro_recompiles(void) {
     TEST(res != NULL && gl_value_get_int(res) == 2, "Redefined macro invalidates the chunk");
 }
 
+static void test_macro_defined_in_body(void) {
+    gl_ast_node_t *body = parse_body("((defmacro nested-body-m (x) 7) (nested-body-m 1))");
+    int used_fallback = 0;
+    gl_chunk_t *chunk = gl_compile_body(body, NULL, 0, gl_global_env, &used_fallback);
+    TEST(used_fallback == 1, "A macro defined in the body falls back");
+
+    gl_value_t *res = gl_vm_run(chunk, gl_global_env, NULL);
+    TEST(res != NULL && gl_value_get_int(res) == 7, "Macro defined in the body still expands");
+
+    gl_chunk_destroy(chunk);
+    free(chunk);
+    gl_ast_destroy(body);
+}
+
 static void test_while_and_set_local(void) {
     // (let ((i 0)) (while (< i 5) (set i (+ i 1))) i) => 5
     gl_ast_node_t *body = parse_body("((let ((i 0)) (while (< i 5) (set i (+ i 1))) i))");
@@ -364,6 +378,7 @@ int main(void) {
     test_vm_copies_mutable_args();
     test_macro_expands_natively();
     test_redefined_macro_recompiles();
+    test_macro_defined_in_body();
     test_while_and_set_local();
     test_quote_compiles_natively();
     test_progn_compiles_natively();

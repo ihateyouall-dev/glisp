@@ -159,7 +159,9 @@ variables), `progn`, `quote`, direct function calls, and macro calls to
 bytecode instructions. Macros are expanded at compile time and the expansion is
 compiled in place, so `when`, `unless`, `cond`, `and`, `or`, and any
 user-defined macro compile down to native bytecode when their expansion uses
-only supported forms. Special forms that are not handled natively — `for`,
+only supported forms. A call whose head is not a known callable falls back, so
+a macro defined earlier in the same body still expands. Special forms that are
+not handled natively — `for`,
 `let*`, `defun`, `set` for globals — execute through `gl_eval` from inside the
 VM at run time, so the full language is available regardless.
 
