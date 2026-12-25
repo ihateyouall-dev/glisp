@@ -161,7 +161,8 @@ compiled in place, so `when`, `unless`, `cond`, `and`, `or`, and any
 user-defined macro compile down to native bytecode when their expansion uses
 only supported forms. Special forms that are not handled natively — `for`,
 `let*`, `defun`, `set` for globals — execute through `gl_eval` from inside the
-VM at run time, so the full language is available regardless.
+VM at run time, so the full language is available regardless. Those fallback
+forms see compiled parameters and `let` bindings.
 
 Current limitations of `--vm`:
 

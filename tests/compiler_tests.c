@@ -220,6 +220,38 @@ static void test_while_and_set_local(void) {
     gl_ast_destroy(body);
 }
 
+static void test_fallback_sees_let_locals(void) {
+    gl_ast_node_t *body = parse_body("((let ((a 1)) (let* ((b a)) b)))");
+    int used_fallback = 0;
+    gl_chunk_t *chunk = gl_compile_body(body, NULL, 0, gl_global_env, &used_fallback);
+    TEST(used_fallback == 1, "let* still falls back");
+
+    gl_value_t *res = gl_vm_run(chunk, gl_global_env, NULL);
+    TEST(res != NULL && gl_value_get_int(res) == 1, "Fallback let* reads a compiled let binding");
+
+    gl_chunk_destroy(chunk);
+    free(chunk);
+    gl_ast_destroy(body);
+}
+
+static void test_lambda_captures_let_local(void) {
+    gl_ast_node_t *body = parse_body("((let ((a 7)) (lambda () a)))");
+    int used_fallback = 0;
+    gl_chunk_t *chunk = gl_compile_body(body, NULL, 0, gl_global_env, &used_fallback);
+    TEST(used_fallback == 1, "lambda still falls back");
+
+    gl_value_t *fn = gl_vm_run(chunk, gl_global_env, NULL);
+    TEST(fn != NULL && fn->type == GL_VAL_FUNCTION, "Fallback lambda returns a function");
+
+    int fallback = 1;
+    gl_value_t *res = gl_vm_call_function(gl_value_get_function(fn), NULL, &fallback);
+    TEST(res != NULL && gl_value_get_int(res) == 7, "Lambda captures a compiled let binding");
+
+    gl_chunk_destroy(chunk);
+    free(chunk);
+    gl_ast_destroy(body);
+}
+
 static void test_specform_falls_back(void) {
     gl_ast_node_t *body = parse_body("((let* ((a 1) (b a)) b))");
     int used_fallback = 0;
@@ -319,6 +351,8 @@ int main(void) {
     test_progn_compiles_natively();
     test_set_global_compiles_natively();
     test_set_global_rejects_constant();
+    test_fallback_sees_let_locals();
+    test_lambda_captures_let_local();
     test_specform_falls_back();
 
     gl_destroy_memory_heap();
