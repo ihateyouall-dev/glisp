@@ -281,11 +281,7 @@ static void __gl_compile_for(gl_compiler_t *c, gl_ast_node_t *node) {
     c->locals_count = saved_locals;
 }
 
-static void __gl_compile_call(gl_compiler_t *c, gl_ast_node_t *head, gl_ast_node_t *args,
-                              gl_location_t loc) {
-    size_t idx = gl_chunk_add_constant(c->chunk, gl_value_make_symbol(head->value.symbol));
-    gl_chunk_write_u16(c->chunk, GL_OP_GET_CALLABLE, (uint16_t)idx, loc);
-
+static void __gl_compile_call_args(gl_compiler_t *c, gl_ast_node_t *args, gl_location_t loc) {
     uint8_t argc = 0;
     for (gl_ast_node_t *cur = args; cur != NULL && cur->type == GL_AST_CONS;
          cur = cur->value.cons.cdr) {
@@ -294,6 +290,21 @@ static void __gl_compile_call(gl_compiler_t *c, gl_ast_node_t *head, gl_ast_node
     }
     size_t call_offset = gl_chunk_write_u8(c->chunk, GL_OP_CALL, argc, loc);
     gl_chunk_add_call_site(c->chunk, call_offset, args, argc);
+}
+
+static void __gl_compile_call(gl_compiler_t *c, gl_ast_node_t *head, gl_ast_node_t *args,
+                              gl_location_t loc) {
+    size_t idx = gl_chunk_add_constant(c->chunk, gl_value_make_symbol(head->value.symbol));
+    gl_chunk_write_u16(c->chunk, GL_OP_GET_CALLABLE, (uint16_t)idx, loc);
+    __gl_compile_call_args(c, args, loc);
+}
+
+// A local shadows a special form or global of the same name, so the callee is
+// the stack slot rather than a hardcoded form or GET_GLOBAL.
+static void __gl_compile_local_call(gl_compiler_t *c, int slot, gl_ast_node_t *args,
+                                    gl_location_t loc) {
+    gl_chunk_write_u16(c->chunk, GL_OP_GET_LOCAL, (uint16_t)slot, loc);
+    __gl_compile_call_args(c, args, loc);
 }
 
 // (quote x): x is already known at compile time — push it as a constant.
@@ -337,12 +348,24 @@ static void __gl_compile_set_global(gl_compiler_t *c, gl_ast_node_t *node) {
 
 // A symbol-headed form is a real call unless the head is a special form
 // (if/let/while/for/set/progn/quote/set-global hardcoded; defun falls back via
-// EVAL_AST), a macro (expanded at compile time before the expansion is compiled), a local
-// that shadows the name, or the argument count exceeds GL_OP_CALL's u8 range.
+// EVAL_AST), a macro (expanded at compile time before the expansion is compiled),
+// or the argument count exceeds GL_OP_CALL's u8 range. A local of the same
+// name is a call of that slot.
 static void __gl_compile_form(gl_compiler_t *c, gl_ast_node_t *node) {
     gl_ast_node_t *head = node->value.cons.car;
+    gl_ast_node_t *args = node->value.cons.cdr;
 
     if (head != NULL && head->type == GL_AST_SYMBOL) {
+        int slot = __gl_compiler_resolve_local(c, head->value.symbol);
+        if (slot >= 0) {
+            if (gl_ast_cons_length(args) <= 255) {
+                __gl_compile_local_call(c, slot, args, node->location);
+                return;
+            }
+            __gl_compile_fallback(c, node);
+            return;
+        }
+
         if (strcmp(head->value.symbol, "if") == 0) {
             __gl_compile_if(c, node);
             return;
@@ -378,7 +401,6 @@ static void __gl_compile_form(gl_compiler_t *c, gl_ast_node_t *node) {
 
         gl_value_t *global = gl_env_get_callable_hashed((gl_env_t *)c->env->val, head->value.symbol,
                                                         gl_ast_symbol_hash(head));
-        gl_ast_node_t *args = node->value.cons.cdr;
 
         // Macros are expanded at compile time and the expansion is compiled in place.
         if (global != NULL && global->type == GL_VAL_MACRO) {
@@ -401,9 +423,7 @@ static void __gl_compile_form(gl_compiler_t *c, gl_ast_node_t *node) {
 
         // An unknown head may be a macro defined later in this body, so the
         // call falls back and the tree-walker expands it at run time.
-        if (global != NULL && !is_special &&
-            __gl_compiler_resolve_local(c, head->value.symbol) < 0 &&
-            gl_ast_cons_length(args) <= 255) {
+        if (global != NULL && !is_special && gl_ast_cons_length(args) <= 255) {
             __gl_compile_call(c, head, args, head->location);
             return;
         }

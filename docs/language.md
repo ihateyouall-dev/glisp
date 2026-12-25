@@ -155,9 +155,9 @@ glisp --vm script.lisp
 ```
 
 The compiler lowers arithmetic, `if`, `let`, `while`, `for`, `set` (for local
-variables), `progn`, `quote`, array and vector literals, direct and computed
-function calls, and macro calls to bytecode instructions. Macros are expanded at
-compile time and the expansion is
+variables), `progn`, `quote`, array and vector literals, direct, computed and
+local function calls, and macro calls to bytecode instructions. Macros are
+expanded at compile time and the expansion is
 compiled in place, so `when`, `unless`, `cond`, `and`, `or`, and any
 user-defined macro compile down to native bytecode when their expansion uses
 only supported forms. A call whose head is not a known callable falls back, so
