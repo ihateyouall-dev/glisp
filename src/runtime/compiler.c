@@ -7,6 +7,7 @@
 
 #include "env.h"
 #include "eval.h"
+#include "memory.h"
 #include "utils/alloc.h"
 
 #include <string.h>
@@ -560,6 +561,10 @@ gl_chunk_t *gl_compile_body(gl_ast_node_t *body, char **params, size_t param_cou
     gl_chunk_init(chunk);
     chunk->macro_epoch = gl_macro_epoch;
 
+    // Constants are not rooted until the chunk is attached to a function.
+    int gc_was_enabled = gl_gc_enabled;
+    gl_gc_enabled = 0;
+
     gl_compiler_t c = {.chunk = chunk, .env = env, .used_fallback = 0};
     c.locals = NULL;
     c.locals_count = 0;
@@ -574,6 +579,7 @@ gl_chunk_t *gl_compile_body(gl_ast_node_t *body, char **params, size_t param_cou
     gl_chunk_write_op(chunk, GL_OP_RETURN, (gl_location_t){0});
 
     free(c.locals);
+    gl_gc_enabled = gc_was_enabled;
     if (used_fallback != NULL) {
         *used_fallback = c.used_fallback;
     }
