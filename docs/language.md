@@ -172,8 +172,9 @@ Current limitations of `--vm`:
 - A function whose body uses an unsupported form (see above) is run entirely
   by the tree-walker for that call. Fallback forms cannot see parameters or
   `let` locals, which the VM keeps on its own stack.
-- Tail-call elimination is not performed by the VM; the C stack still grows with
-  recursive calls.
+- A compiled call in tail position of a function with required parameters reuses
+  the current frame. Tail calls of other callables, or from inside `let`, `let*`
+  and `for` bodies, still grow the C stack.
 - A compiled `set-global` reports a constant error at the variable name, the
   same place the tree-walker uses.
 - A compiled call reports argument errors at the argument, the same place the
