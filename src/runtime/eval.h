@@ -47,6 +47,15 @@ void gl_eval_args_release(gl_function_args_t *argv);
 gl_value_t *gl_call_function(gl_location_t loc, gl_value_t *func_val, gl_function_args_t *argv);
 
 /**
+ * Enters one eval-depth level. Returns 0 after reporting when the limit is
+ * already reached.
+ */
+int gl_eval_depth_enter(gl_location_t loc);
+
+/** Leaves the eval-depth level entered by gl_eval_depth_enter. */
+void gl_eval_depth_leave(void);
+
+/**
  * Expands FORM once if its head resolves to a macro.
  *
  * FORM is a runtime value (as returned by quote/read), not an AST. The macro
