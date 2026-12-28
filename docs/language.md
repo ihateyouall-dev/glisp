@@ -175,6 +175,8 @@ Current limitations of `--vm`:
 - A compiled call in tail position of a function with required parameters reuses
   the current frame. Tail calls of other callables, or from inside `let`, `let*`
   and `for` bodies, still grow the C stack.
+- Compiled calls count toward the same recursion-depth limit as the tree-walker and
+  report `Maximum recursion depth exceeded`.
 - A compiled `set-global` reports a constant error at the variable name, the
   same place the tree-walker uses.
 - A compiled call reports argument errors at the argument, the same place the

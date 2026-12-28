@@ -364,7 +364,12 @@ static gl_value_t *__gl_vm_dispatch(gl_vm_t *vm) {
                 }
             }
 
+            if (!gl_eval_depth_enter(loc)) {
+                gl_function_args_destroy(&argv);
+                return NULL;
+            }
             gl_value_t *res = gl_call_function(loc, callee, &argv);
+            gl_eval_depth_leave();
             gl_function_args_destroy(&argv);
             if (res == NULL) {
                 return NULL;

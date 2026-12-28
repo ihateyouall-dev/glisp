@@ -882,6 +882,33 @@ static void test_tail_position_opcodes(void) {
     gl_ast_destroy(body);
 }
 
+static void test_vm_recursion_limit(void) {
+    gl_parser_t def =
+        gl_make_parser("(defun rl-deep (n) (if (= n 0) 0 (+ 1 (rl-deep (- n 1)))))", "<test>");
+    gl_parse_and_eval(&def);
+    gl_parser_destroy(&def);
+
+    int prev = gl_vm_enabled;
+    gl_vm_enabled = 1;
+
+    gl_parser_t shallow = gl_make_parser("(rl-deep 200)", "<test>");
+    gl_value_t *res = gl_parse_and_eval(&shallow);
+    gl_parser_destroy(&shallow);
+    TEST(res != NULL && gl_value_get_int(res) == 200, "Recursion below the limit succeeds");
+
+    gl_parser_t deep = gl_make_parser("(rl-deep 100000)", "<test>");
+    res = gl_parse_and_eval(&deep);
+    gl_parser_destroy(&deep);
+    TEST(res == NULL, "Recursion past the limit fails instead of overflowing");
+
+    gl_parser_t again = gl_make_parser("(rl-deep 50)", "<test>");
+    res = gl_parse_and_eval(&again);
+    gl_parser_destroy(&again);
+    TEST(res != NULL && gl_value_get_int(res) == 50, "Depth is restored after the error");
+
+    gl_vm_enabled = prev;
+}
+
 static void test_compile_survives_gc(void) {
     gl_ast_node_t *body = parse_body("((let ((a 1) (b 2)) (+ a b)))");
     char *params[] = {"x", "y", "z"};
@@ -935,6 +962,7 @@ int main(void) {
     test_compile_survives_gc();
     test_tail_calls_reuse_frame();
     test_tail_position_opcodes();
+    test_vm_recursion_limit();
     test_bad_shapes_fall_back();
     test_computed_call();
     test_call_arg_location();
