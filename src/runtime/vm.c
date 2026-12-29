@@ -295,6 +295,67 @@ static gl_value_t *__gl_vm_dispatch(gl_vm_t *vm) {
             uint8_t argc = gl_chunk_read_u8(chunk, frame->ip);
             frame->ip += 1;
 
+            // A plain compiled function runs in a frame of this VM instead of nesting another
+            // run. A tail call replaces the current frame.
+            gl_value_t *target = *gl_value_vector_at(&vm->stack, vm->stack.size - argc - 1);
+            if (target != NULL && target->type == GL_VAL_FUNCTION) {
+                gl_function_t *function = gl_value_get_function(target);
+                int fallback = 0;
+                if (!function->has_rest && function->min_args == function->max_args &&
+                    argc == function->min_args && __gl_vm_ensure_chunk(function, &fallback)) {
+                    size_t callee_idx = vm->stack.size - argc - 1;
+                    int is_tail = op == GL_OP_TAIL_CALL &&
+                                  (vm->owns_call_frame || vm->frames.size > 1) &&
+                                  gl_call_stack.size > 0;
+                    gl_value_t *env = function->closure ? function->closure : gl_global_env;
+
+                    if (!is_tail && !gl_eval_depth_enter(loc)) {
+                        return NULL;
+                    }
+                    for (size_t i = 0; i < argc; ++i) {
+                        gl_value_t **slot = gl_value_vector_at(&vm->stack, callee_idx + 1 + i);
+                        *slot = __gl_vm_bind_argument(*slot);
+                    }
+
+                    gl_init_call_stack();
+                    if (is_tail) {
+                        gl_call_stack_pop_call();
+                    }
+                    gl_call_stack_push_call_at(target, loc);
+                    gl_env_t *call_env = (gl_env_t *)gl_current_env()->val;
+                    for (size_t i = 0; i < argc; ++i) {
+                        gl_env_bind_param(call_env, function->params->data[i]->name,
+                                          *gl_value_vector_at(&vm->stack, callee_idx + 1 + i));
+                    }
+
+                    if (is_tail) {
+                        for (size_t i = 0; i < argc; ++i) {
+                            *gl_value_vector_at(&vm->stack, frame->base + i) =
+                                *gl_value_vector_at(&vm->stack, callee_idx + 1 + i);
+                        }
+                        vm->stack.size = frame->base + argc;
+                        while (frame->local_names.size > 0) {
+                            gl_vm_local_names_pop_back(&frame->local_names);
+                        }
+                        --chunk->active;
+                        ++function->chunk->active;
+                        chunk = function->chunk;
+                        frame->chunk = chunk;
+                        frame->ip = 0;
+                        frame->env = env;
+                    } else {
+                        gl_vm_frame_t next = {
+                            .chunk = function->chunk, .ip = 0, .base = callee_idx + 1, .env = env};
+                        gl_vm_local_names_init(&next.local_names, NULL);
+                        ++function->chunk->active;
+                        gl_vm_frames_push_back(&vm->frames, next);
+                        frame = gl_vm_frames_at(&vm->frames, vm->frames.size - 1);
+                        chunk = frame->chunk;
+                    }
+                    break;
+                }
+            }
+
             gl_function_args_t argv;
             gl_function_args_init(&argv, argc, gl_function_arg_free);
             for (size_t i = 0; i < argc; ++i) {
@@ -306,63 +367,6 @@ static gl_value_t *__gl_vm_dispatch(gl_vm_t *vm) {
                 argv.data[argc - 1 - i] = arg;
             }
             gl_value_t *callee = gl_value_vector_pop_back(&vm->stack);
-
-            // A tail call to a plain compiled function replaces this frame
-            // instead of nesting another run.
-            if (op == GL_OP_TAIL_CALL && vm->owns_call_frame && gl_call_stack.size > 0 &&
-                callee != NULL && callee->type == GL_VAL_FUNCTION) {
-                gl_function_t *function = gl_value_get_function(callee);
-                int fallback = 0;
-                if (!function->has_rest && function->min_args == function->max_args &&
-                    argv.size == function->min_args) {
-                    size_t root_mark = gl_gc_root_mark();
-                    gl_gc_push_root(callee);
-                    for (size_t i = 0; i < argv.size; ++i) {
-                        gl_gc_push_root(argv.data[i]->val);
-                    }
-                    if (__gl_vm_ensure_chunk(function, &fallback)) {
-                        gl_chunk_t *next = function->chunk;
-                        gl_value_t *env = function->closure ? function->closure : gl_global_env;
-                        gl_value_vector_t bound;
-                        gl_value_vector_init(&bound, NULL);
-                        for (size_t i = 0; i < argv.size; ++i) {
-                            gl_value_t *val = __gl_vm_bind_argument(argv.data[i]->val);
-                            gl_gc_push_root(val);
-                            gl_value_vector_push_back(&bound, val);
-                        }
-
-                        gl_call_stack_pop_call();
-                        gl_call_stack_push_call_at(callee, loc);
-                        gl_env_t *call_env = (gl_env_t *)gl_current_env()->val;
-                        for (size_t i = 0; i < bound.size; ++i) {
-                            gl_env_bind_param(call_env, function->params->data[i]->name,
-                                              *gl_value_vector_at(&bound, i));
-                        }
-
-                        while (vm->stack.size > 0) {
-                            gl_value_vector_pop_back(&vm->stack);
-                        }
-                        while (frame->local_names.size > 0) {
-                            gl_vm_local_names_pop_back(&frame->local_names);
-                        }
-                        for (size_t i = 0; i < bound.size; ++i) {
-                            gl_value_vector_push_back(&vm->stack, *gl_value_vector_at(&bound, i));
-                        }
-
-                        --chunk->active;
-                        ++next->active;
-                        chunk = next;
-                        frame->chunk = next;
-                        frame->ip = 0;
-                        frame->env = env;
-                        gl_value_vector_destroy(&bound);
-                        gl_function_args_destroy(&argv);
-                        gl_gc_roots_release(root_mark);
-                        break;
-                    }
-                    gl_gc_roots_release(root_mark);
-                }
-            }
 
             if (!gl_eval_depth_enter(loc)) {
                 gl_function_args_destroy(&argv);
@@ -406,8 +410,22 @@ static gl_value_t *__gl_vm_dispatch(gl_vm_t *vm) {
             gl_value_vector_push_back(&vm->stack, gl_value_make_vector_from(vec));
             break;
         }
-        case GL_OP_RETURN:
-            return gl_value_vector_pop_back(&vm->stack);
+        case GL_OP_RETURN: {
+            gl_value_t *ret = gl_value_vector_pop_back(&vm->stack);
+            if (vm->frames.size == 1) {
+                return ret;
+            }
+            --chunk->active;
+            vm->stack.size = frame->base - 1;
+            __gl_vm_frame_destroy(frame);
+            gl_vm_frames_pop_back(&vm->frames);
+            gl_call_stack_pop_call();
+            gl_eval_depth_leave();
+            frame = gl_vm_frames_at(&vm->frames, vm->frames.size - 1);
+            chunk = frame->chunk;
+            gl_value_vector_push_back(&vm->stack, ret);
+            break;
+        }
         case GL_OP_EVAL_AST: {
             uint16_t idx = gl_chunk_read_u16(chunk, frame->ip);
             frame->ip += 2;
@@ -490,7 +508,13 @@ static gl_value_t *__gl_vm_execute(gl_chunk_t *chunk, gl_value_t *env,
 
     ++chunk->active;
     gl_value_t *res = __gl_vm_dispatch(&vm);
-    --gl_vm_frames_at(&vm.frames, vm.frames.size - 1)->chunk->active;
+    // An error leaves nested frames behind; their calls were counted toward the depth limit.
+    for (size_t i = vm.frames.size; i > 0; --i) {
+        --gl_vm_frames_at(&vm.frames, i - 1)->chunk->active;
+        if (i > 1) {
+            gl_eval_depth_leave();
+        }
+    }
 
     gl_active_vm = vm.prev;
 
