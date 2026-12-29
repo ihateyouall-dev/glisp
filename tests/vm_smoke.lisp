@@ -42,6 +42,19 @@
 (bump)
 (assert (= vm-counter 1))
 
+(defun nest-fib (n)
+  (if (< n 2) n (+ (nest-fib (- n 1)) (nest-fib (- n 2)))))
+(assert (= (nest-fib 15) 610))
+
+(defun nest-even (n) (if (= n 0) t (nest-odd (- n 1))))
+(defun nest-odd (n) (if (= n 0) nil (nest-even (- n 1))))
+(assert (nest-even 1000))
+
+(defun nest-keep (a b)
+  (let ((c (+ a b)))
+    (+ c (nest-fib 5) a b)))
+(assert (= (nest-keep 1 2) 11))
+
 (pragma gc-collect)
 (assert (= (add2 1) 3))
 

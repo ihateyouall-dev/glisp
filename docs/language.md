@@ -170,6 +170,8 @@ Current limitations of `--vm`:
 
 - A function whose body uses an unsupported form (see above) is run entirely
   by the tree-walker for that call.
+- A compiled call of a function with only required parameters runs in a new frame of
+  the same VM run instead of starting a nested one.
 - A compiled call in tail position of a function with required parameters reuses
   the current frame. Tail calls of other callables, or from inside `let`, `let*`
   and `for` bodies, still grow the C stack.
